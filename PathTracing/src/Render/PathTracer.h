@@ -38,7 +38,7 @@ namespace Lucerna {
 		int HasVolumes; // 1 = qualche materiale ha un Mezzo che diffonde: i raggi d'ombra portano la Trasmittanza (ADR 0028)
 		int NumQuads;   // il BLAS procedurale conta sfere, poi quad, poi le istanze dei VDB
 		int NumVolumes;
-		int Padding;
+		int WriteFrameSample; // 1 = SVGF is on: the path tracer writes the Frame sample (ADR 0029)
 	};
 	static_assert(sizeof(FrameParams) == 352, "FrameParams deve combaciare con il layout std140 dello shader");
 
@@ -49,7 +49,7 @@ namespace Lucerna {
 		float FireflyClamp;    // luminanza massima per campione, <= 0 = off
 		float ApertureRadius;  // raggio lente thin-lens, <= 0 = pinhole (niente DOF)
 		float FocusDistance;   // distanza del piano di fuoco
-		int AOVView;           // 0 = beauty, 1 = albedo, 2 = normal, 3 = depth, 4 = storia
+		int AOVView;           // 0 = beauty, 1-4 debug views of the path tracer, 5-6 of SVGF
 		// Riproiezione temporale (ADR 0002): camera del frame precedente + stato della storia.
 		glm::mat4 PrevViewProjection;
 		glm::vec3 PrevCameraPosition;
@@ -73,6 +73,7 @@ namespace Lucerna {
 		const GpuImage& NormalDepthPrev;
 		const GpuImage& IrradiancePrev;
 		const GpuImage& ObjectIds; // l'oggetto di ogni pixel, per il contorno della selezione
+		const GpuImage* FrameSample = nullptr; // the Frame sample for SVGF; nullptr = not written
 	};
 
 	class PathTracer {

@@ -1,0 +1,118 @@
+#version 460 core
+
+// SVGF, one à-trous iteration (ADR 0029), dispatched 5 times with step 1, 2, 4, 8, 16. Same
+// B3-spline 5x5 kernel as Denoiser.comp, but the luminance edge-stop is scaled by the standard
+// deviation of the mean (var / N, prefiltered 3x3): where the noise is gone it stops blurring, so
+// SVGF converges to the reference with no fade. The variance is filtered too, with squared weights.
+// Nothing goes back into the SVGF History (no feedback, ADR 0029). The last iteration remodulates
+// with the clamped albedo and blends with the beauty.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "common/constants.glsl"
+
+layout(rgba32f, binding = 0) uniform restrict readonly  image2D imgIn;     // irradiance rgb, a = variance
+layout(rgba32f, binding = 1) uniform restrict writeonly image2D imgOut;
+layout(rgba32f, binding = 2) uniform restrict readonly  image2D imgAlbedo;
+layout(rgba32f, binding = 3) uniform restrict readonly  image2D imgNormalDepth;
+layout(rgba32f, binding = 4) uniform restrict readonly  image2D imgBeauty;
+layout(rgba32f, binding = 5) uniform restrict readonly  image2D imgMoments; // N, for the debug view
+
+layout(push_constant) uniform Params {
+    int   stepSize;
+    float cPhi;       // luminance edge-stop, in standard deviations
+    float nPhi;
+    float pPhi;
+    int   final;      // 1 = last iteration: remodulate and blend
+    float strength;
+    int   debugView;  // 5 = variance, 6 = SVGF History length
+    int   historyCap; // scale of view 6, as the Accumulation's view 4
+};
+
+// The à-trous filter's albedo edge-stop, with its default: the spec gives SVGF no field for it
+const float A_PHI = 0.2;
+const float EPS = 1e-10;
+
+// Variance of the center, prefiltered with a 3x3 gaussian: one pixel's estimate is noisy
+float FilteredVariance(ivec2 p, ivec2 size) {
+    const float k[2] = float[2](0.25, 0.125);
+    float sum = 0.0, wSum = 0.0;
+    for(int dy = -1; dy <= 1; dy++) {
+        for(int dx = -1; dx <= 1; dx++) {
+            ivec2 q = p + ivec2(dx, dy);
+            if(any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size)))
+                continue;
+            float w = k[abs(dx)] * k[abs(dy)];
+            sum += w * imageLoad(imgIn, q).a;
+            wSum += w;
+        }
+    }
+    return sum / wSum;
+}
+
+void main() {
+    ivec2 size = imageSize(imgIn);
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(p, size)))
+        return;
+
+    vec4 center = imageLoad(imgIn, p);
+    vec4 ndCenter = imageLoad(imgNormalDepth, p);
+    vec3 aCenter = imageLoad(imgAlbedo, p).rgb;
+
+    vec4 filtered = center;
+    // The background has no coherent neighbors: it passes untouched, as in the à-trous filter
+    bool isBackground = dot(ndCenter.rgb, ndCenter.rgb) < 1e-6;
+    if(!isBackground) {
+        const float h[3] = float[3](3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
+        float lCenter = Luminance(center.rgb);
+        float phiL = cPhi * sqrt(max(FilteredVariance(p, size), 0.0)) + EPS;
+
+        vec3 cSum = vec3(0.0);
+        float vSum = 0.0, wSum = 0.0;
+        for(int dy = -2; dy <= 2; dy++) {
+            for(int dx = -2; dx <= 2; dx++) {
+                ivec2 q = p + ivec2(dx, dy) * stepSize;
+                if(any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size)))
+                    continue;
+                vec4 t = imageLoad(imgIn, q);
+                vec4 nd = imageLoad(imgNormalDepth, q);
+                float wl = exp(-abs(Luminance(t.rgb) - lCenter) / phiL);
+                float wn = pow(max(dot(ndCenter.rgb, nd.rgb), 0.0), nPhi);
+                float wd = exp(-abs(nd.a - ndCenter.a) / (pPhi + 1e-3));
+                float wa = exp(-length(imageLoad(imgAlbedo, q).rgb - aCenter) / A_PHI);
+                float w = h[abs(dx)] * h[abs(dy)] * wl * wn * wd * wa;
+                cSum += w * t.rgb;
+                vSum += w * w * t.a;
+                wSum += w;
+            }
+        }
+        // the center weighs h0² > 0 (its own luminance, normal and depth match)
+        if(wSum > 0.0)
+            filtered = vec4(cSum / wSum, vSum / (wSum * wSum));
+    }
+
+    if(final == 0) {
+        imageStore(imgOut, p, filtered);
+        return;
+    }
+
+    if(debugView == 5) {
+        imageStore(imgOut, p, vec4(vec3(sqrt(filtered.a)), 1.0));
+        return;
+    }
+    if(debugView == 6) {
+        float t = clamp(imageLoad(imgMoments, p).b / float(historyCap), 0.0, 1.0);
+        imageStore(imgOut, p, vec4(1.0 - t, t, 0.0, 1.0));
+        return;
+    }
+
+    vec3 beauty = imageLoad(imgBeauty, p).rgb;
+    if(isBackground) {
+        imageStore(imgOut, p, vec4(beauty, 1.0));
+        return;
+    }
+    // Same clamped albedo as the demodulation, or dark materials lose energy (ADR 0002)
+    vec3 denoised = filtered.rgb * max(aCenter, vec3(ALBEDO_FLOOR));
+    imageStore(imgOut, p, vec4(mix(beauty, denoised, strength), 1.0));
+}

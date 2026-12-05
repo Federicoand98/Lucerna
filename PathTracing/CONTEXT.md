@@ -160,8 +160,24 @@ _Avoid_: occlusion ray (ok), light ray
 ### Denoising
 
 **Denoiser**:
-Un **filtro di sola visualizzazione** applicato all'immagine accumulata: produce l'immagine mostrata a schermo senza mai riscrivere nell'accumulazione. Non fa parte dell'integratore — la riproiezione temporale, che è feedback, appartiene all'Accumulation, non al denoiser.
-_Avoid_: temporal filter, feedback filter
+Un **filtro di sola visualizzazione** applicato all'immagine accumulata: produce l'immagine mostrata a schermo senza mai riscrivere nell'accumulazione. Non fa parte dell'integratore — la riproiezione temporale dell'Accumulation appartiene all'Accumulation, non al denoiser. Ce ne sono due: l'**À-trous filter** e **SVGF**. SVGF ha una **SVGF History** propria, mai l'Accumulation, e non vi riscrive ciò che filtra (ADR 0029).
+_Avoid_: chiamare "temporal filter" l'Accumulation
+
+**SVGF** (Spatiotemporal Variance-Guided Filtering):
+Il secondo denoiser (Schied 2017): integra nel tempo il **Frame sample** nella sua **SVGF History**, ne stima la **Variance** e la usa come edge-stop di luminanza di un à-trous a 5 passate. Converge alla reference da fermo. Vedi [[ADR 0029]].
+_Avoid_: temporal denoiser, A-SVGF (sono i gradienti, una parte)
+
+**SVGF History**:
+Lo stato temporale di SVGF, distinto dalla **History** dell'Accumulation: colore integrato (non filtrato: niente feedback), momenti μ₁ μ₂ e lunghezza N per pixel. Si riproietta con la stessa validazione dell'Accumulation ma ha un suo N.
+_Avoid_: History senza qualificatore quando si parla di SVGF
+
+**Frame sample**:
+L'irradianza demodulata del solo frame corrente, prima di entrare nell'Accumulation. Il path tracer la scrive a parte solo quando SVGF è attivo; l'alpha porta la luminanza², cioè il secondo momento.
+_Avoid_: raw sample, new sample, campione grezzo
+
+**Variance** (SVGF):
+La varianza per pixel della luminanza del Frame sample, `μ₂ − μ₁²` dalla SVGF History (stima spaziale 7×7 se la History è più corta di 4 frame). All'edge-stop si passa quella della media, `var / N`.
+_Avoid_: noise, error
 
 **À-trous filter**:
 Il filtro wavelet edge-avoiding (Dammertz 2010) che realizza il denoiser: poche passate spaziali a passo crescente, fermate ai bordi dalle guide.

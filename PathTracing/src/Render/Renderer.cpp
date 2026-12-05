@@ -92,9 +92,11 @@ namespace Lucerna {
 	}
 
 	namespace {
-		// I campi che cambiano i campioni accumulati. Esposizione, tonemap e denoiser agiscono
-		// dopo l'accumulo; render scale e history cap valgono solo mentre ci si muove. La vista
-		// AOV scrive nell'immagine dell'accumulatore, e riagganciare la vista la sposta.
+		// The fields that change the accumulated samples. Exposure, tonemap and the denoiser (type,
+		// denoise* and svgf* fields) act after the Accumulation and stay out: SVGF has its own History,
+		// and the Frame sample the path tracer writes for it does not touch the samples (ADR 0029).
+		// Render scale and history cap only apply while moving. The AOV view writes into the
+		// Accumulation's image, and locking the view moves it.
 		auto AccumulationKey(const RenderSettings& s, const ViewSettings& v) {
 			return std::tie(s.SamplesPerPixel, s.RayDepth, s.NEE, s.FireflyClamp, s.Reproject, v.AOVView, v.LockViewToCamera);
 		}
@@ -134,6 +136,10 @@ namespace Lucerna {
 
 		// La scena per la GPU segue scena e asset; qualunque loro cambiamento, o delle impostazioni
 		// che toccano l'integratore, invalida i campioni accumulati.
+		// The SVGF debug views without SVGF would show the raw beauty, untonemapped: back to Beauty,
+		// before the Accumulation compares the view
+		if (Settings.Denoiser != DenoiserType::Svgf && (View.AOVView == 5 || View.AOVView == 6))
+			View.AOVView = 0;
 		const uint32_t changes = scene.TakeChanges() | assets.TakeChanges();
 		{
 			PROFILE_SCOPE("RenderScene.Sync");
@@ -216,12 +222,24 @@ namespace Lucerna {
 			vkCmdPipelineBarrier2(cmd, &dependency);
 		}
 
+		// SVGF exists only while it is chosen: switching to another denoiser frees its images. It runs on
+		// the Beauty view and on its own debug views; a new resolution drops its History.
+		if (Settings.Denoiser == DenoiserType::Svgf) {
+			if (!m_Svgf)
+				m_Svgf = std::make_unique<Svgf>();
+			m_Svgf->Resize(m_RenderW, m_RenderH);
+		} else {
+			m_Svgf.reset();
+		}
+		const bool runSvgf = m_Svgf && (View.AOVView == 0 || View.AOVView == 5 || View.AOVView == 6);
+
 		container.CountRays = m_CountRays;
 		if (!paused) {
 			GpuScope scope(cmd, "Path tracer");
 			m_RaysPending = m_CountRays;
 			m_RaysPixels = m_RenderW * m_RenderH;
-			m_PathTracer->Dispatch(cmd, container, { m_RenderedImage, m_AlbedoAOV, m_NormalDepth[cur], m_Irradiance[cur], m_NormalDepth[prev], m_Irradiance[prev], m_ObjectIds });
+			m_PathTracer->Dispatch(cmd, container, { m_RenderedImage, m_AlbedoAOV, m_NormalDepth[cur], m_Irradiance[cur], m_NormalDepth[prev], m_Irradiance[prev], m_ObjectIds,
+			                                                 runSvgf ? &m_Svgf->Sample() : nullptr });
 		}
 		ComputeBarrier(cmd);
 
@@ -245,11 +263,20 @@ namespace Lucerna {
 			minFade = std::clamp(1.0f / std::sqrt(static_cast<float>(m_FramesSinceMove)), 0.0f, 1.0f);
 
 		const GpuImage* source = &m_RenderedImage;
-		if (Settings.Denoise && View.AOVView == 0 && Settings.DenoiseStrength * minFade > 0.01f) {
+		if (runSvgf) {
+			// Always runs, even at strength 0: skipping frames would leave its History stale
+			GpuScope scope(cmd, "Denoiser");
+			const SvgfParams params{ Settings.DenoiseStrength, Settings.SvgfCPhi, Settings.SvgfNPhi, Settings.SvgfPPhi, Settings.SvgfAlpha,
+			                         View.AOVView, Settings.HistoryCap };
+			source = &m_Svgf->Run(cmd, { m_AlbedoAOV, m_NormalDepth[last], m_NormalDepth[prev], m_RenderedImage }, m_View,
+			                      m_PrevViewProjection, m_PrevCameraPosition, cameraMoved, hasHistory, !paused, params);
+		} else if (Settings.Denoiser == DenoiserType::ATrous && View.AOVView == 0 && Settings.DenoiseStrength * minFade > 0.01f) {
 			GpuScope scope(cmd, "Denoiser");
 			source = &m_Denoiser->Run(cmd, m_Irradiance[last], m_RenderedImage, m_AlbedoAOV, m_NormalDepth[last],
 			                          Settings.DenoiseStrength, Settings.DenoiseAutoFade, Settings.DenoiseCPhi, Settings.DenoiseNPhi, Settings.DenoisePPhi, Settings.DenoiseAPhi);
 		}
+
+		m_HdrSource = source;
 
 		{
 			GpuScope scope(cmd, "Tonemap");
@@ -341,10 +368,11 @@ namespace Lucerna {
 		return fileName;
 	}
 
-	void Renderer::SaveHdr(const std::string& path) {
-		const int width = static_cast<int>(m_RenderedImage.Width), height = static_cast<int>(m_RenderedImage.Height);
+	void Renderer::SaveHdr(const std::string& path, bool display) {
+		const GpuImage& image = display && m_HdrSource ? *m_HdrSource : m_RenderedImage;
+		const int width = static_cast<int>(image.Width), height = static_cast<int>(image.Height);
 		std::vector<float> pixels(static_cast<size_t>(width) * height * 4);
-		ReadImage(m_RenderedImage, pixels.data(), pixels.size() * sizeof(float));
+		ReadImage(image, pixels.data(), pixels.size() * sizeof(float));
 
 		std::ofstream file(path, std::ios::binary);
 		file.write(reinterpret_cast<const char*>(&width), sizeof(int));
@@ -357,6 +385,8 @@ namespace Lucerna {
 		m_PathTracer.reset();
 		m_Scene.reset();
 		m_Denoiser.reset();
+		m_Svgf.reset();
+		m_HdrSource = nullptr;
 		m_Tonemap.reset();
 		for (GpuImage* image : { &m_RenderedImage, &m_AlbedoAOV, &m_NormalDepth[0], &m_NormalDepth[1], &m_Irradiance[0], &m_Irradiance[1], &m_Display, &m_ObjectIds })
 			vk.DestroyImage(*image);

@@ -21,6 +21,7 @@ namespace Lucerna {
 			VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
 			VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
 			VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // volumi e griglie (ADR 0028)
+			VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, // the Frame sample for SVGF (ADR 0029)
 		};
 
 		// Layout del PickBuffer: due int + un float, tutti scalari 4 byte. La sentinella e' -2,
@@ -89,6 +90,7 @@ namespace Lucerna {
 		frame.NumSpheres = scene.NumSpheres();
 		frame.NumMaterials = scene.NumMaterials();
 		frame.CountRays = container.CountRays ? 1 : 0;
+		frame.WriteFrameSample = targets.FrameSample ? 1 : 0;
 		memcpy(m_Frame.Mapped, &frame, sizeof(frame));
 		if (container.CountRays)
 			memset(m_RayCounter.Mapped, 0, sizeof(uint32_t)); // il frame scorso l'ha gia' letto (Renderer)
@@ -103,6 +105,8 @@ namespace Lucerna {
 			.Buffer(16, scene.TriUVs()).Buffer(17, scene.Lights()).AccelerationStructure(18, scene.TopLevel())
 			.Sampler(19, scene.DataTextures().Image(), scene.DataTextures().Sampler(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
 			.Buffer(20, m_RayCounter).Image(21, targets.ObjectIds).Buffer(22, scene.EmissiveSamples()).Buffer(23, scene.Volumes()).Buffer(24, scene.GridData())
+			// without SVGF a placeholder: with the flag at 0 the shader never writes it
+			.Image(25, targets.FrameSample ? *targets.FrameSample : targets.Output)
 			.Commit(cmd);
 
 		// ceil: con risoluzioni non multiple di 8 (es. render scale) la divisione intera

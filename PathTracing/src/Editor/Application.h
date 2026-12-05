@@ -63,7 +63,7 @@ namespace Lucerna {
 	};
 
 	// Le viste di debug del renderer (View > Debug view), nell'ordine di ViewSettings::AOVView
-	inline const char* const AOV_NAMES[] = { "Beauty", "Albedo", "Normal", "Depth", "History" };
+	inline const char* const AOV_NAMES[] = { "Beauty", "Albedo", "Normal", "Depth", "History", "SVGF variance", "SVGF history" };
 
 	// Cosa chiede una scorciatoia del Profiler che ha bisogno della vista: la esegue il pannello
 	enum class ProfilerRequest { None, ToggleLive, GoLive, Zoom2s, Zoom10s, Zoom1min, ZoomAll };
@@ -272,6 +272,16 @@ namespace Lucerna {
 		VulkanContext m_Vulkan;
 		VkDescriptorPool m_ImGuiPool = VK_NULL_HANDLE;
 		bool m_ScreenshotRequested = false;
+		// The denoiser Alt+D goes back to: the last non-Off one of the session, never saved
+		DenoiserType m_LastDenoiser = DenoiserType::Svgf;
+		void ToggleDenoiser();
+		// The SVGF debug views (5, 6) need SVGF as the denoiser
+		bool AovViewAvailable(int view) const { return view < 5 || m_Renderer.Settings.Denoiser == DenoiserType::Svgf; }
+		// PT_ORBIT: the camera orbits the center of the scene for a number of frames (headless tests)
+		float m_OrbitDegrees = 0.0f;
+		int m_OrbitFrames = 0;
+		std::optional<glm::vec3> m_OrbitCenter;
+		void OrbitStep();
 
 		Renderer m_Renderer;
 		Camera m_Camera;

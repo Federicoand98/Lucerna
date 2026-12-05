@@ -1,0 +1,99 @@
+#version 460 core
+
+// SVGF, temporal pass (ADR 0029): integrates the Frame sample into the SVGF History, separate from
+// the Accumulation. The History is reprojected with the same validation as the Accumulation
+// (common/history.glsl); color and moments are blended with 1/N, capped while the camera moves.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "common/constants.glsl"
+#include "common/history.glsl"
+
+layout(rgba32f, binding = 0) uniform restrict readonly image2D imgSample;         // irradiance, luminance² in a
+layout(rgba32f, binding = 1) uniform restrict readonly image2D imgAlbedo;         // a = history trust
+layout(rgba32f, binding = 2) uniform restrict readonly image2D imgNormalDepth;
+layout(rgba32f, binding = 3) uniform restrict readonly image2D imgNormalDepthPrev;
+layout(rgba32f, binding = 4) uniform restrict readonly image2D imgColorPrev;      // integrated color of the previous frame
+layout(rgba32f, binding = 5) uniform restrict readonly image2D imgMomentsPrev;    // mu1, mu2, N
+layout(rgba32f, binding = 6) uniform restrict writeonly image2D imgIntegrated;
+layout(rgba32f, binding = 7) uniform restrict writeonly image2D imgMoments;
+
+// Must match SvgfFrame in Render/Svgf.cpp.
+layout(std140, binding = 8) uniform SvgfFrame {
+    mat4 inverseProjection;
+    mat4 inverseView;
+    mat4 prevViewProjection;
+    vec3 cameraPosition;
+    int hasHistory;
+    vec3 prevCameraPosition;
+    int cameraMoved;
+    float alpha;   // minimum weight of the new sample while moving
+};
+
+// Same cap as the Accumulation (PathTracing.comp) for view-dependent surfaces while moving
+const float SPEC_CAP = 3.0;
+
+void main() {
+    ivec2 size = imageSize(imgSample);
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(p, size)))
+        return;
+
+    vec4 s = imageLoad(imgSample, p);
+    vec4 nd = imageLoad(imgNormalDepth, p);
+    float trust = imageLoad(imgAlbedo, p).a;
+    bool isBackground = dot(nd.rgb, nd.rgb) < 1e-6;
+
+    vec3 histColor = vec3(0.0);
+    vec3 histMoments = vec3(0.0); // mu1, mu2, N
+    bool valid = false;
+    if(hasHistory == 1 && cameraMoved == 0) {
+        // Still camera: the reprojection is the identity, as in the Accumulation
+        vec3 c = imageLoad(imgColorPrev, p).rgb;
+        vec3 m = imageLoad(imgMomentsPrev, p).rgb;
+        if(IsFinite(c) && IsFinite(m)) {
+            histColor = c;
+            histMoments = m;
+            valid = true;
+        }
+    } else if(hasHistory == 1) {
+        vec2 ndc = (vec2(p) + 0.5) / vec2(size) * 2.0 - 1.0;
+        vec3 worldPos = cameraPosition + CameraRayDirection(inverseProjection, inverseView, ndc) * nd.a;
+        ivec2 base; vec4 w;
+        if(HistoryFootprint(worldPos, prevViewProjection, size, base, w)) {
+            vec3 cSum = vec3(0.0), mSum = vec3(0.0);
+            float wSum = 0.0;
+            for(int k = 0; k < 4; k++) {
+                ivec2 q = base + HISTORY_TAPS[k];
+                if(!OnScreen(q, size) || !SameSurface(imageLoad(imgNormalDepthPrev, q), isBackground, worldPos, nd.rgb, prevCameraPosition))
+                    continue;
+                vec3 c = imageLoad(imgColorPrev, q).rgb;
+                vec3 m = imageLoad(imgMomentsPrev, q).rgb;
+                if(!IsFinite(c) || !IsFinite(m)) // a non-finite tap would spread forever (R4)
+                    continue;
+                cSum += w[k] * c;
+                mSum += w[k] * m;
+                wSum += w[k];
+            }
+            if(wSum > 0.05) {
+                histColor = cSum / wSum;
+                histMoments = mSum / wSum;
+                valid = true;
+            }
+        }
+    }
+
+    // Weight 1/N: the unbiased mean, uncapped while still, so the History converges. While moving
+    // the weight is at least alpha, and less for view-dependent surfaces (low trust).
+    float alphaCap = 1.0 / max(alpha, 1e-3);
+    float cap = cameraMoved == 1 ? mix(min(SPEC_CAP, alphaCap), alphaCap, trust) : 1e9;
+    float N = valid ? min(histMoments.z + 1.0, cap) : 1.0;
+    float a = 1.0 / N;
+
+    float l = Luminance(s.rgb);
+    vec3 color = valid ? mix(histColor, s.rgb, a) : s.rgb;
+    vec2 moments = valid ? mix(histMoments.xy, vec2(l, s.a), a) : vec2(l, s.a);
+
+    imageStore(imgIntegrated, p, vec4(color, 0.0));
+    imageStore(imgMoments, p, vec4(moments, N, 0.0));
+}

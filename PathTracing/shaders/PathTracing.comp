@@ -96,6 +96,10 @@ void main() {
     // Demodulazione a monte: si integra irradianza, non beauty. Il campione di questo frame e
     // il suo albedo sono medie sullo stesso set di sample, quindi si dividono tra loro.
     vec3 irrSample = value / max(aovAlbedo, vec3(ALBEDO_FLOOR));
+    if(writeFrameSample == 1) {
+        float l = Luminance(irrSample);
+        imageStore(imgFrameSample, texelCoord, vec4(irrSample, l * l));
+    }
 
     vec3 histIrr; float histN;
     bool valid = ReprojectHistory(texelCoord, imageResultSize, aovNormal, aovDepth, histIrr, histN);

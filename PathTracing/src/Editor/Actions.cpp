@@ -184,10 +184,13 @@ namespace Lucerna {
 		add("view.hud", "View", "Viewport readouts", nullptr, ImGuiKey_H, toggle(m_ShowHud), {}, is(m_ShowHud));
 		add("view.developer", "View", "Developer", ICON_DEBUG, ImGuiKey_None, toggle(m_ShowDeveloper), {}, is(m_ShowDeveloper));
 		add("view.reset_layout", "View", "Reset layout", ICON_LAYOUT, ImGuiKey_None, [this] { m_ResetLayout = true; });
-		static const char* const aovIds[] = { "view.aov_beauty", "view.aov_albedo", "view.aov_normal", "view.aov_depth", "view.aov_history" };
-		for (int i = 0; i < 5; i++)
+		static const char* const aovIds[] = { "view.aov_beauty", "view.aov_albedo", "view.aov_normal", "view.aov_depth", "view.aov_history",
+			"view.aov_svgf_variance", "view.aov_svgf_history" };
+		static_assert(std::size(aovIds) == std::size(AOV_NAMES));
+		for (int i = 0; i < static_cast<int>(std::size(aovIds)); i++)
 			add(aovIds[i], "View", AOV_NAMES[i], nullptr, ImGuiMod_Alt | (ImGuiKey_1 + i),
-				[this, i] { m_Renderer.View.AOVView = i; }, {}, [this, i] { return m_Renderer.View.AOVView == i; });
+				[this, i] { m_Renderer.View.AOVView = i; }, [this, i] { return AovViewAvailable(i); },
+				[this, i] { return m_Renderer.View.AOVView == i; });
 		const std::pair<ImGuizmo::OPERATION, ImGuiKey> gizmo[] = { { ImGuizmo::TRANSLATE, ImGuiKey_G }, { ImGuizmo::ROTATE, ImGuiKey_R }, { ImGuizmo::SCALE, ImGuiKey_S } };
 		const char* gizmoIds[] = { "view.move", "view.rotate", "view.scale" };
 		const char* gizmoNames[] = { "Move", "Rotate", "Scale" };
@@ -201,7 +204,7 @@ namespace Lucerna {
 			[this] { m_Renderer.View.PathTracing = !m_Renderer.View.PathTracing; }, {}, [this] { return !m_Renderer.View.PathTracing; });
 		add("viewport.reset", "Viewport", "Restart accumulation", ICON_RESET, ImGuiMod_Shift | ImGuiKey_R, [this] { m_Renderer.RestartAccumulation(); });
 		add("viewport.denoise", "Viewport", "Denoiser", ICON_DENOISE, ImGuiMod_Alt | ImGuiKey_D,
-			[this] { m_Renderer.Settings.Denoise = !m_Renderer.Settings.Denoise; }, {}, [this] { return m_Renderer.Settings.Denoise; });
+			[this] { ToggleDenoiser(); }, {}, [this] { return m_Renderer.Settings.Denoiser != DenoiserType::Off; });
 
 		// ---- Camera (ADR 0011)
 		add("camera.lock", "Camera", "Lock view to camera", nullptr, ImGuiMod_Ctrl | ImGuiMod_Alt | ImGuiKey_0, [this] {
@@ -284,6 +287,12 @@ namespace Lucerna {
 			add(nav[i].first, "Navigation", nav[i].second, nullptr, navKeys[i], [] {}, {}, {}, C::Navigation);
 
 		m_Keymap.Apply(m_Preferences.Keymap);
+	}
+
+	// Alt+D and the pill: Off <-> the last non-Off denoiser of the session (SVGF if there was none)
+	void Application::ToggleDenoiser() {
+		DenoiserType& denoiser = m_Renderer.Settings.Denoiser;
+		denoiser = denoiser != DenoiserType::Off ? DenoiserType::Off : m_LastDenoiser;
 	}
 
 	CameraKeys Application::NavigationKeys() const {
