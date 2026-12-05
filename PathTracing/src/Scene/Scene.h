@@ -105,6 +105,8 @@ namespace Lucerna {
 
 	// L'AABB world di un'istanza: quella locale del suo asset, trasformata (vuota se manca)
 	AABB WorldBounds(const Mesh& mesh, const AssetLibrary& assets);
+	// AABB world di tutte le primitive analitiche: prima le sfere, poi i quad, poi le istanze dei VDB
+	std::vector<AABB> PrimitiveBounds(const Scene& scene, const AssetLibrary& assets);
 }
 
 #endif // SCENE_SCENE_H
