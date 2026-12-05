@@ -19,13 +19,15 @@ namespace Lucerna {
 		LightsChanged = 1 << 4,      // luci punto e spot, Sole: light list
 		EnvironmentChanged = 1 << 5, // sfondo, environment mapping
 		CameraChanged = 1 << 7,      // l'obiettivo, o l'inquadratura spostata da fuori dalla vista
+		VolumesChanged = 1 << 10,    // istanze di griglie VDB: BLAS procedurale e buffer dei volumi (ADR 0028)
 		// ---- della AssetLibrary
 		MaterialsChanged = 1 << 1,   // buffer dei materiali e light list (l'emissione)
 		TexturesChanged = 1 << 6,    // elenco delle texture
 		GeometryChanged = 1 << 8,    // asset di geometria aggiunti o ricaricati: triangoli e BLAS
+		GridsChanged = 1 << 9,       // griglie VDB aggiunte o ricaricate: il buffer delle griglie (ADR 0028)
 
-		SceneChanges = PrimitivesChanged | MeshesChanged | InstancesChanged | LightsChanged | EnvironmentChanged | CameraChanged,
-		AssetChanges = MaterialsChanged | TexturesChanged | GeometryChanged,
+		SceneChanges = PrimitivesChanged | MeshesChanged | InstancesChanged | LightsChanged | EnvironmentChanged | CameraChanged | VolumesChanged,
+		AssetChanges = MaterialsChanged | TexturesChanged | GeometryChanged | GridsChanged,
 		AllChanged = SceneChanges | AssetChanges,
 	};
 }

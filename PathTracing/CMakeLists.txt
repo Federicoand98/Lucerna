@@ -76,7 +76,7 @@ add_compile_definitions(GLFW_INCLUDE_NONE)
 
 # Header visibili a tutti: glm, la radice di src (gli include si scrivono "Modulo/File.h") e i
 # vendor header-only. ImGui e ImGuizmo NO: arrivano solo a chi linka il loro target.
-include_directories("${SRC_DIR}/vendor/glm" "${SRC_DIR}" "${SRC_DIR}/vendor")
+include_directories("${SRC_DIR}/vendor/glm" "${SRC_DIR}" "${SRC_DIR}/vendor" "${SRC_DIR}/vendor/nanovdb")
 
 # ---- vendor ----------------------------------------------------------------
 set(VENDOR "${SRC_DIR}/vendor")
@@ -132,6 +132,17 @@ endif()
 lucerna_module(Assets        DEPS Core)
 lucerna_module(Scene         DEPS Core Assets)
 lucerna_module(Import        DEPS Core Assets Scene LIBS cgltf)
+# OpenVDB e' opzionale (ADR 0028): con lui si aprono anche i .vdb, convertiti in NanoVDB al
+# caricamento; senza, solo i .nvdb. Ubuntu mette il modulo Find in una cartella sua.
+list(APPEND CMAKE_MODULE_PATH "/usr/lib/x86_64-linux-gnu/cmake/OpenVDB" "/usr/local/lib/cmake/OpenVDB")
+find_package(OpenVDB QUIET)
+if(OpenVDB_FOUND)
+  target_link_libraries(LucernaImport PRIVATE OpenVDB::openvdb)
+  target_compile_definitions(LucernaImport PRIVATE LUCERNA_HAS_OPENVDB)
+  message(STATUS "OpenVDB ${OpenVDB_VERSION}: si aprono anche i .vdb")
+else()
+  message(STATUS "OpenVDB non trovato: si aprono solo i .nvdb")
+endif()
 lucerna_module(Vulkan        DEPS Core LIBS Vulkan::Vulkan glfw stb)
 lucerna_module(Render        DEPS Core Assets Scene Vulkan LIBS stb)
 lucerna_module(Serialization DEPS Core Assets Scene Import Render)

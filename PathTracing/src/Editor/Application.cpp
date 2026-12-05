@@ -835,6 +835,24 @@ namespace Lucerna {
 				m_Scene.Set(m_Selection.Id, mesh);
 			break;
 		}
+		case SelectionType::Volume: {
+			// un'istanza di una griglia VDB (ADR 0028): il materiale da' colore, anisotropia e
+			// densita'; la scatola della griglia e' il suo Confine
+			VolumeInstance volume = m_Scene.Volumes().at(SelectedIndex());
+			const auto* grid = m_Assets.FindGrid(volume.Grid);
+			ImGui::TextDisabled("grid: %s", grid ? (grid->Name + " (" + grid->Source.Grid + ")").c_str() : "missing");
+			if (grid && grid->Data.empty())
+				ImGui::TextColored(Theme::Accent, "not loaded: %s", grid->Source.File.c_str());
+			glm::vec3 position = glm::vec3(volume.Transform[3]);
+			bool changed = UI::DragFloat3("Position", glm::value_ptr(position), 0.1f);
+			if (changed)
+				volume.Transform[3] = glm::vec4(position, 1.0f);
+			changed |= MaterialCombo("Material", volume.Material);
+			if (changed)
+				m_Scene.Set(m_Selection.Id, volume);
+			ImGui::TextDisabled("Density, color and anisotropy are in the material's Volume section");
+			break;
+		}
 		case SelectionType::Light: {
 			PunctualLight light = m_Scene.PunctualLights().at(SelectedIndex());
 			bool changed = false;
@@ -992,6 +1010,7 @@ namespace Lucerna {
 		case SelectionType::Quad:   return static_cast<int>(m_Scene.Quads().size());
 		case SelectionType::Box:    return static_cast<int>(m_Scene.Boxes().size());
 		case SelectionType::Mesh:   return static_cast<int>(m_Scene.Meshes().size());
+		case SelectionType::Volume: return static_cast<int>(m_Scene.Volumes().size());
 		case SelectionType::Light:  return static_cast<int>(m_Scene.PunctualLights().size());
 		default:                    return 0;
 		}
@@ -1015,6 +1034,7 @@ namespace Lucerna {
 		case SelectionType::Quad:   m_Scene.RemoveQuad(IndexOf(sel));   break;
 		case SelectionType::Box:    m_Scene.RemoveBox(IndexOf(sel));    break;
 		case SelectionType::Mesh:   m_Scene.RemoveMesh(IndexOf(sel));   break;
+		case SelectionType::Volume: m_Scene.RemoveVolume(IndexOf(sel)); break;
 		case SelectionType::Light:  m_Scene.RemoveLight(IndexOf(sel));  break;
 		default: break;
 		}
@@ -1176,6 +1196,40 @@ namespace Lucerna {
 		// La mappa moltiplica colore e strength: con strength 0 non si accende niente
 		if (TextureCombo("Emission map", material.EmissiveTexture, TextureKind::Color))
 			edited = true;
+
+		// Il Mezzo (ADR 0028): l'interno dell'oggetto, che deve essere chiuso. Senza superficie e'
+		// nebbia o fumo; con la trasmissione e' un vetro torbido, una giada, dell'acqua sporca.
+		ImGui::SeparatorText("Volume");
+		bool volumeOnly = material.VolumeOnly > 0.5f;
+		if (UI::Checkbox("Volume only", &volumeOnly)) {
+			material.VolumeOnly = volumeOnly ? 1.0f : 0.0f;
+			edited = true;
+		}
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("No surface: rays pass straight through it and only the interior counts (fog, smoke)");
+		if (UI::DragFloat("Density", &material.VolumeDensity, 0.005f, 0.0f, 1000.0f, "%.3f")) {
+			material.VolumeDensity = std::max(material.VolumeDensity, 0.0f);
+			edited = true;
+		}
+		if (material.VolumeDensity > 0.0f) {
+			if (UI::ColorEdit3("Scatter color", glm::value_ptr(material.VolumeColor))) edited = true;
+			if (UI::SliderFloat("Anisotropy", &material.VolumeAnisotropy, -0.95f, 0.95f, "%.2f")) edited = true;
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("> 0 scatters forward (fog, clouds), < 0 backward, 0 evenly");
+			bool fromNoise = material.VolumeNoise > 0.5f;
+			if (UI::Checkbox("Density from noise", &fromNoise)) {
+				material.VolumeNoise = fromNoise ? 1.0f : 0.0f;
+				if (fromNoise && material.NoiseType < 0.5f)
+					material.NoiseType = 2.0f; // turbolenza: sembra fumo
+				edited = true;
+			}
+			if (fromNoise)
+				ImGui::TextDisabled("the procedural noise below scales the density");
+		}
+		if (!volumeOnly && material.VolumeDensity > 0.0f && material.RefractionProbability <= 0.0f)
+			ImGui::TextDisabled("light reaches the inside only through transmission or with Volume only");
+		else if (volumeOnly || material.VolumeDensity > 0.0f)
+			ImGui::TextDisabled("needs a closed object: a box, a sphere or a watertight mesh");
 
 		ImGui::SeparatorText("Base Color texture");
 		int checkerMode = static_cast<int>(material.Checker + 0.5f);
@@ -1384,6 +1438,11 @@ namespace Lucerna {
 			const AABB bounds = WorldBounds(m_Scene.Meshes().at(SelectedIndex()), m_Assets);
 			return 0.5f * (bounds.min + bounds.max);
 		}
+		case SelectionType::Volume: {
+			glm::vec3 lo, hi;
+			GetSelectionBounds(lo, hi);
+			return 0.5f * (lo + hi);
+		}
 		case SelectionType::Light:
 			return m_Scene.PunctualLights().at(SelectedIndex()).Position;
 		default:
@@ -1430,6 +1489,18 @@ namespace Lucerna {
 			outMax = bounds.max;
 			break;
 		}
+		case SelectionType::Volume: {
+			// la scatola della griglia, portata nel mondo
+			const VolumeInstance& volume = m_Scene.Volumes().at(SelectedIndex());
+			const auto* grid = m_Assets.FindGrid(volume.Grid);
+			const glm::vec3 lo = grid ? grid->BoundsMin : glm::vec3(-0.5f), hi = grid ? grid->BoundsMax : glm::vec3(0.5f);
+			AABB box;
+			for (int corner = 0; corner < 8; corner++)
+				box.expand(glm::vec3(volume.Transform * glm::vec4((corner & 1) ? hi.x : lo.x, (corner & 2) ? hi.y : lo.y, (corner & 4) ? hi.z : lo.z, 1.0f)));
+			outMin = box.min;
+			outMax = box.max;
+			break;
+		}
 		case SelectionType::Light: {
 			// una luce non ha estensione: un piccolo cubo attorno alla posizione per vederla
 			const glm::vec3 p = m_Scene.PunctualLights().at(SelectedIndex()).Position;
@@ -1461,6 +1532,7 @@ namespace Lucerna {
 		case SelectionType::Quad:   return m_Scene.Quads()[i].Name;
 		case SelectionType::Box:    return m_Scene.Boxes()[i].Name;
 		case SelectionType::Mesh:   return m_Scene.Meshes()[i].Name;
+		case SelectionType::Volume: return m_Scene.Volumes()[i].Name;
 		case SelectionType::Light:  return m_Scene.PunctualLights()[i].Name;
 		default:                    return {};
 		}
@@ -1476,6 +1548,7 @@ namespace Lucerna {
 			name = m_Scene.PunctualLights().at(SelectedIndex()).Spot ? "Spot light" : "Point light";
 			break;
 		case SelectionType::Mesh:   name = "Mesh";   break;
+		case SelectionType::Volume: name = "Volume"; break;
 		default: return "?";
 		}
 		return name + " \"" + ObjectName(m_Selection) + "\"";
@@ -1608,6 +1681,12 @@ namespace Lucerna {
 			m_Scene.Set(m_Selection.Id, mesh);
 			break;
 		}
+		case SelectionType::Volume: {
+			VolumeInstance volume = m_Scene.Volumes().at(SelectedIndex());
+			volume.Transform = delta * volume.Transform;
+			m_Scene.Set(m_Selection.Id, volume);
+			break;
+		}
 		case SelectionType::Light: {
 			// la scala non ha senso su una luce delta: contano posizione e direzione
 			PunctualLight light = m_Scene.PunctualLights().at(SelectedIndex());
@@ -1642,6 +1721,7 @@ namespace Lucerna {
 		case SelectionType::Quad:   return idAt(m_Scene.Quads());
 		case SelectionType::Box:    return idAt(m_Scene.Boxes());
 		case SelectionType::Mesh:   return idAt(m_Scene.Meshes());
+		case SelectionType::Volume: return idAt(m_Scene.Volumes());
 		case SelectionType::Light:  return idAt(m_Scene.PunctualLights());
 		default:                    return {};
 		}
@@ -1656,6 +1736,7 @@ namespace Lucerna {
 		case SelectionType::Quad:   return m_Scene.Quads().IndexOf(selection.Id);
 		case SelectionType::Box:    return m_Scene.Boxes().IndexOf(selection.Id);
 		case SelectionType::Mesh:   return m_Scene.Meshes().IndexOf(selection.Id);
+		case SelectionType::Volume: return m_Scene.Volumes().IndexOf(selection.Id);
 		case SelectionType::Light:  return m_Scene.PunctualLights().IndexOf(selection.Id);
 		default:                    return -1;
 		}
@@ -1831,6 +1912,7 @@ namespace Lucerna {
 		case SelectionType::Quad:   return m_Scene.Quads()[i].Material;
 		case SelectionType::Box:    return m_Scene.Boxes()[i].Material;
 		case SelectionType::Mesh:   return m_Scene.Meshes()[i].Material;
+		case SelectionType::Volume: return m_Scene.Volumes()[i].Material;
 		default:                    return {};
 		}
 	}

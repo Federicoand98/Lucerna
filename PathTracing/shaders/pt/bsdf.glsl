@@ -159,7 +159,10 @@ void EvalBsdf(BsdfParams pr, vec3 N, vec3 V, vec3 L, out vec3 f, out float pdf) 
     vec3 F = FresnelSchlickRGB(pr.F0, VoH);
     vec3 fSpec = D * G2 * F / max(4.0 * NoV * NoL, 1e-8);
 
-    f = fDiff + fSpec;
+    // Un lobo che il sampler non sceglie mai (un vetro a trasmissione piena ha pDiff = pSpec = 0)
+    // non esiste nemmeno per la NEE: altrimenti la NEE aggiungerebbe una luce che il BSDF non
+    // produce, e NEE accesa e spenta stimerebbero due integrali diversi (ADR 0004)
+    f = (pr.pDiff > 0.0 ? fDiff : vec3(0.0)) + (pr.pSpec > 0.0 ? fSpec : vec3(0.0));
     pdf = CombinedPdf(pr, N, V, L);
 }
 

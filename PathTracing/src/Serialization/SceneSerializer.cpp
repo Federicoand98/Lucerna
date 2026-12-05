@@ -86,6 +86,9 @@ namespace Lucerna {
 		root["assets"]["textures"] = ObjectsToJson(a.m_Textures);
 		root["assets"]["materials"] = ObjectsToJson(a.m_Materials);
 		root["assets"]["meshes"] = ObjectsToJson(a.m_Meshes);
+		root["assets"]["grids"] = ObjectsToJson(a.m_Grids); // le griglie VDB: solo la sorgente (ADR 0028)
+		for (json& g : root["assets"]["grids"])
+			g["source"]["file"] = RelativeToFile(g["source"]["file"].get<std::string>(), path);
 		for (json& t : root["assets"]["textures"])
 			t["path"] = RelativeToFile(t["path"].get<std::string>(), path);
 		for (json& m : root["assets"]["meshes"])
@@ -95,6 +98,7 @@ namespace Lucerna {
 		root["spheres"] = ObjectsToJson(w.m_Spheres);
 		root["boxes"] = ObjectsToJson(w.m_Boxes);
 		root["meshes"] = ObjectsToJson(w.m_Meshes);
+		root["volumes"] = ObjectsToJson(w.m_Volumes);
 		// Solo i quad autonomi: quelli di un box li rigenera CreateBox al load
 		root["quads"] = json::array();
 		for (size_t i = 0; i < w.m_Quads.size(); i++) {
@@ -163,6 +167,9 @@ namespace Lucerna {
 			t.Path = version == 2 ? CanonicalPath(t.Path) : ResolveFromFile(t.Path, path);
 		for (auto& m : a.m_Meshes)
 			m.Source.File = version == 2 ? CanonicalPath(m.Source.File) : ResolveFromFile(m.Source.File, path);
+		ObjectsFromJson(assets.value("grids", json::array()), a.m_Grids);
+		for (auto& g : a.m_Grids)
+			g.Source.File = ResolveFromFile(g.Source.File, path);
 
 		ObjectsFromJson(root.value("punctualLights", json::array()), w.m_PunctualLights);
 		ObjectsFromJson(root.value("spheres", json::array()), w.m_Spheres);
@@ -176,13 +183,14 @@ namespace Lucerna {
 			RestoreIdentity(w.m_Boxes, w.m_Boxes.back(), bj);
 		}
 		ObjectsFromJson(root.value("meshes", json::array()), w.m_Meshes);
+		ObjectsFromJson(root.value("volumes", json::array()), w.m_Volumes);
 
 		// la geometria si rilegge dalle sorgenti: un glTF si analizza una volta per tutte le sue mesh
 		LoadMissingGeometry(a);
 
 		std::cout << "Scena caricata: " << path << " (" << w.m_Spheres.size() << " sfere, "
 			<< w.m_Boxes.size() << " box, " << w.m_Meshes.size() << " istanze di " << a.m_Meshes.size()
-			<< " mesh, " << a.m_Materials.size() << " materiali)" << std::endl;
+			<< " mesh, " << w.m_Volumes.size() << " volumi di " << a.m_Grids.size() << " griglie, " << a.m_Materials.size() << " materiali)" << std::endl;
 		w.Touch(SceneChanges);
 		a.Touch(AssetChanges);
 		return true;

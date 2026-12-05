@@ -63,11 +63,16 @@ namespace Lucerna {
 		float RoughnessTexture = -1.0f; // layer nell'array di dati (canale verde)
 		float MetallicTexture = -1.0f;  // layer nell'array di dati (canale blu)
 		float EmissiveTexture = -1.0f;  // layer nell'array a colori
+		float VolumeDensity = 0.0f;     // il Mezzo (ADR 0028)
+		float VolumeAnisotropy = 0.0f;
+		glm::vec4 VolumeColor{ 1.0f };
+		float VolumeOnly = 0.0f;
+		float VolumeNoise = 0.0f;
 		glm::vec2 _pad2{ 0.0f };
 	};
 
 	static_assert(sizeof(GpuSphere) == 32 && sizeof(GpuQuad) == 64, "GpuSphere e GpuQuad devono combaciare con lo std430");
-	static_assert(sizeof(GpuMaterial) == 208, "GpuMaterial deve essere 208 byte per combaciare con lo std430");
+	static_assert(sizeof(GpuMaterial) == 240, "GpuMaterial deve essere 240 byte per combaciare con lo std430");
 	static_assert(offsetof(GpuMaterial, RefractionColor) == 80, "RefractionColor deve stare a 80 (std430 allinea i vec4 a 16)");
 	static_assert(offsetof(GpuMaterial, AlbedoTexture) == 96, "AlbedoTexture deve stare a 96");
 	static_assert(offsetof(GpuMaterial, NoiseColorA) == 128, "NoiseColorA deve stare a 128");
@@ -76,6 +81,23 @@ namespace Lucerna {
 	static_assert(offsetof(GpuMaterial, AlphaCutoff) == 184, "AlphaCutoff deve stare a 184");
 	static_assert(offsetof(GpuMaterial, RoughnessTexture) == 188 && offsetof(GpuMaterial, EmissiveTexture) == 196,
 	              "le mappe PBR devono stare a 188, 192 e 196");
+	static_assert(offsetof(GpuMaterial, VolumeDensity) == 200 && offsetof(GpuMaterial, VolumeColor) == 208 && offsetof(GpuMaterial, VolumeOnly) == 224,
+	              "il Mezzo deve stare a 200, 208 e 224");
+
+	// Un'istanza di una griglia VDB (ADR 0028). Il raggio entra nello spazio della griglia con
+	// InvTransform, li' trova la scatola e PNanoVDB legge la densita' al byte GridOffset del
+	// buffer delle griglie. GridOffset = 0xFFFFFFFF: griglia non caricata, il volume non c'e'.
+	struct GpuVolume {
+		glm::mat4 InvTransform{ 1.0f }; // mondo -> spazio della griglia
+		glm::mat4 Transform{ 1.0f };    // spazio della griglia -> mondo, per le normali della scatola
+		glm::vec4 BoundsMin{ 0.0f };    // la scatola dei voxel attivi, nello spazio della griglia
+		glm::vec4 BoundsMax{ 0.0f };
+		uint32_t GridOffset = 0xFFFFFFFFu;
+		float Material = 0.0f;
+		float MaxValue = 1.0f;          // il valore piu' alto della griglia
+		float Padding = 0.0f;
+	};
+	static_assert(sizeof(GpuVolume) == 176, "GpuVolume deve combaciare con lo std430 dello shader");
 
 	// Posizioni e normali stanno in due buffer distinti: le posizioni sono anche l'ingresso dei
 	// BLAS, che non devono vedere nient'altro.

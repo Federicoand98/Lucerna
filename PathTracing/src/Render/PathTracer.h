@@ -35,8 +35,12 @@ namespace Lucerna {
 		int NumMaterials;
 		int CountRays;
 		float SunPick; // la probabilita' con cui la NEE sceglie il Sole (ADR 0026)
+		int HasVolumes; // 1 = qualche materiale ha un Mezzo che diffonde: i raggi d'ombra portano la Trasmittanza (ADR 0028)
+		int NumQuads;   // il BLAS procedurale conta sfere, poi quad, poi le istanze dei VDB
+		int NumVolumes;
+		int Padding;
 	};
-	static_assert(sizeof(FrameParams) == 336, "FrameParams deve combaciare con il layout std140 dello shader");
+	static_assert(sizeof(FrameParams) == 352, "FrameParams deve combaciare con il layout std140 dello shader");
 
 	struct ComputeUniformContainer {
 		uint32_t NumFrames;

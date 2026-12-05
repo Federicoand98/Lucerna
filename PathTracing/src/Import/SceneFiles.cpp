@@ -31,6 +31,15 @@ namespace Lucerna {
 				instance.Data.Material = fallback;
 			}
 
+		// Una griglia senza materiale e' un fumo grigio, senza superficie (ADR 0028)
+		ObjectId smoke;
+		for (auto& volume : imported.Volumes)
+			if (volume.Data.Material.IsNil()) {
+				if (smoke.IsNil())
+					smoke = loaded.AddMaterial(CreateDefaultVolume(), "Smoke");
+				volume.Data.Material = smoke;
+			}
+
 		// Il file da' la posa e il campo visivo; l'obiettivo (profondita' di campo) non c'e' nei
 		// formati che leggiamo, e resta quello di prima (ADR 0011).
 		SceneCamera camera = scene.Camera();
@@ -49,6 +58,8 @@ namespace Lucerna {
 			scene.AddLight(light.Data, light.Name);
 		for (const auto& instance : imported.Instances)
 			scene.AddMesh(instance.Data, instance.Name);
+		for (const auto& volume : imported.Volumes)
+			scene.AddVolume(volume.Data, volume.Name);
 		return true;
 	}
 
@@ -77,6 +88,17 @@ namespace Lucerna {
 			light.Data.Direction = glm::normalize(glm::mat3(placement) * light.Data.Direction);
 			scene.AddLight(light.Data, light.Name);
 		}
+		// le griglie hanno un materiale volume: quello passato e' di superficie, quindi non lo prendono
+		ObjectId smoke;
+		for (auto volume : imported.Volumes) {
+			volume.Data.Transform = placement * volume.Data.Transform;
+			if (volume.Data.Material.IsNil()) {
+				if (smoke.IsNil())
+					smoke = assets.AddMaterial(CreateDefaultVolume(), "Smoke");
+				volume.Data.Material = smoke;
+			}
+			scene.AddVolume(volume.Data, volume.Name);
+		}
 		return first;
 	}
 
@@ -87,6 +109,17 @@ namespace Lucerna {
 			byFile[asset->Source.File].push_back(asset);
 
 		bool ok = true;
+		std::map<std::string, std::vector<VolumeGrid*>> gridsByFile;
+		for (VolumeGrid* grid : assets.GridsWithoutData())
+			gridsByFile[grid->Source.File].push_back(grid);
+		for (const auto& [file, missing] : gridsByFile) {
+			PROFILE_SCOPE("Load grids \xc2\xb7 " + std::filesystem::path(file).filename().string());
+			const Importer* importer = FindImporter(file);
+			if (importer == nullptr || !importer->LoadGrids(file, missing)) {
+				std::cerr << "Griglia non trovata: " << file << std::endl;
+				ok = false;
+			}
+		}
 		for (const auto& [file, missing] : byFile) {
 			PROFILE_SCOPE("Load geometry \xc2\xb7 " + std::filesystem::path(file).filename().string());
 			const Importer* importer = FindImporter(file);

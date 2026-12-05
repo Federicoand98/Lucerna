@@ -68,6 +68,15 @@ namespace Lucerna {
 		ObjectId MetallicTexture;    // texture di dati, canale blu; nil = solo il fattore
 		// Emissione = EmissiveColor * EmissiveStrenght * mappa: una texture a colori (sRGB)
 		ObjectId EmissiveTexture;    // nil = emissione uniforme
+
+		// Il Mezzo (ADR 0028): la luce si assorbe e si diffonde dentro l'oggetto, non solo sulla
+		// superficie. Estinzione scalare, albedo a colori. L'interno di un materiale rifrattivo e'
+		// sempre un mezzo: RefractionColor e' il suo assorbimento (colore trasmesso a distanza 1).
+		float VolumeDensity = 0.0f;       // estinzione per unita' di mondo; 0 = nessuno scattering
+		glm::vec4 VolumeColor{ 1.0f };    // albedo di scattering: quanto di cio' che si estingue si diffonde
+		float VolumeAnisotropy = 0.0f;    // g di Henyey-Greenstein: > 0 in avanti, < 0 all'indietro
+		float VolumeOnly = 0.0f;          // 1 = nessuna superficie: un Confine (nebbia, fumo)
+		float VolumeNoise = 0.0f;         // 1 = il rumore del materiale (Noise*) moltiplica la densita'
 	};
 
 	// Dielettrico opaco "sano" nel senso del modello Principled: riflesso non tinto
@@ -91,7 +100,10 @@ namespace Lucerna {
 			Field("normalTexture", &M::NormalTexture), Field("normalStrength", &M::NormalStrength), Field("normalFlipY", &M::NormalFlipY),
 			Field("alphaTexture", &M::AlphaTexture), Field("alphaCutoff", &M::AlphaCutoff),
 			Field("roughnessTexture", &M::RoughnessTexture), Field("metallicTexture", &M::MetallicTexture),
-			Field("emissiveTexture", &M::EmissiveTexture));
+			Field("emissiveTexture", &M::EmissiveTexture),
+			Field("volumeDensity", &M::VolumeDensity), Field("volumeColor", &M::VolumeColor),
+			Field("volumeAnisotropy", &M::VolumeAnisotropy), Field("volumeOnly", &M::VolumeOnly),
+			Field("volumeNoise", &M::VolumeNoise));
 	}
 
 	static Material CreateDefaultPrincipled(glm::vec4 color = { 0.8f, 0.8f, 0.8f, 1.0f }) {
@@ -106,6 +118,15 @@ namespace Lucerna {
 		m.RefractionRatio = 1.45f;                    // IOR tipico plastica/vetro
 		m.SpecularProbability = 0.04f;                // F0 = 0.08 * 0.5
 		m.RefractionProbability = 0.0f;               // opaco
+		return m;
+	}
+
+	// Un fumo grigio senza superficie (ADR 0028): il materiale di una griglia VDB che non ne ha uno
+	static Material CreateDefaultVolume() {
+		Material m = CreateDefaultPrincipled(glm::vec4(1.0f));
+		m.VolumeOnly = 1.0f;
+		m.VolumeDensity = 1.0f;
+		m.VolumeColor = { 0.9f, 0.9f, 0.9f, 1.0f };
 		return m;
 	}
 

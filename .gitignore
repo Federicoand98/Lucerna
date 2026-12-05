@@ -18,6 +18,7 @@ PathTracing/res/models/MetalRoughSpheres/
 PathTracing/res/models/BreakfastRoom/
 PathTracing/res/models/Bistro/
 PathTracing/res/models/ZeroDay/
+PathTracing/res/models/BunnyCloud/
 # file temporanei degli script che rigenerano le scene
 PathTracing/res/scenes/tmp/
 

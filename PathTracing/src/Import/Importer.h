@@ -18,9 +18,11 @@ namespace Lucerna {
 		struct Named { std::string Name; };
 		struct Instance : Named { Mesh Data; };
 		struct Light : Named { PunctualLight Data; };
+		struct Volume : Named { VolumeInstance Data; }; // Grid cita una griglia appena messa nella libreria
 
 		std::vector<Instance> Instances;   // Mesh::Asset cita un asset appena messo nella libreria
 		std::vector<Light> Lights;
+		std::vector<Volume> Volumes;
 		std::optional<SunParams> Sun;
 		std::optional<SceneCamera> Camera;
 		std::optional<glm::vec3> Background;
@@ -44,6 +46,8 @@ namespace Lucerna {
 
 		// La geometria di questi asset, tutti con Source.File == file. false = qualcuno manca.
 		virtual bool LoadGeometry(const std::string& file, const std::vector<MeshAsset*>& assets) const = 0;
+		// Lo stesso per le griglie VDB (ADR 0028): solo il formato che le porta lo sovrascrive
+		virtual bool LoadGrids(const std::string& file, const std::vector<VolumeGrid*>& grids) const { return grids.empty(); }
 	};
 
 	// L'elenco dei formati: aggiungerne uno e' un importer nuovo e una riga in Importers().

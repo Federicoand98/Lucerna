@@ -11,6 +11,7 @@ namespace Lucerna {
 		m_Boxes.clear();
 		m_Sun = SunParams{}; // spento: ogni scena accende il suo
 		m_PunctualLights.clear();
+		m_Volumes.clear();
 		m_Camera = SceneCamera{}; // ogni scena imposta la sua inquadratura
 	}
 
@@ -19,6 +20,20 @@ namespace Lucerna {
 		m_Meshes.Add(mesh, name);
 		Touch(InstancesChanged | MeshesChanged);
 		return static_cast<int>(m_Meshes.size()) - 1;
+	}
+
+	int Scene::AddVolume(const VolumeInstance& volume, const std::string& name) {
+		m_Volumes.Add(volume, name);
+		Touch(VolumesChanged);
+		return static_cast<int>(m_Volumes.size()) - 1;
+	}
+
+	bool Scene::RemoveVolume(int volumeIndex) {
+		if (volumeIndex < 0 || volumeIndex >= static_cast<int>(m_Volumes.size()))
+			return false;
+		m_Volumes.erase(m_Volumes.begin() + volumeIndex);
+		Touch(VolumesChanged);
+		return true;
 	}
 
 	int Scene::QuadOwnerBox(int quadIndex) const {
@@ -218,6 +233,14 @@ namespace Lucerna {
 		object->Material = mesh.Material;
 		Touch(MeshesChanged);
 	}
+	void Scene::Set(const ObjectId& id, const VolumeInstance& volume) {
+		auto* object = m_Volumes.Find(id);
+		if (object == nullptr)
+			return;
+		object->Transform = volume.Transform;
+		object->Material = volume.Material;
+		Touch(VolumesChanged);
+	}
 	void Scene::Set(const ObjectId& id, const PunctualLight& light) {
 		if (Assign(m_PunctualLights, id, light)) Touch(LightsChanged);
 	}
@@ -249,7 +272,7 @@ namespace Lucerna {
 			}
 			return false;
 		};
-		return rename(m_Spheres) || rename(m_Quads) || rename(m_Boxes) || rename(m_Meshes) || rename(m_PunctualLights);
+		return rename(m_Spheres) || rename(m_Quads) || rename(m_Boxes) || rename(m_Meshes) || rename(m_PunctualLights) || rename(m_Volumes);
 	}
 
 	int Scene::AddSphere(const Sphere& sphere) {

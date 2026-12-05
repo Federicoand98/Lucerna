@@ -145,6 +145,24 @@ namespace Lucerna {
 				boxes.push_back(b);
 			}
 
+			// le istanze dei VDB (ADR 0028): la scatola della griglia portata nel mondo. Una griglia
+			// che manca ha una scatola vuota, ma il suo posto: l'indice e' quello del GpuVolume.
+			for (const VolumeInstance& volume : scene.Volumes()) {
+				AABB b;
+				const auto* grid = assets.FindGrid(volume.Grid);
+				if (grid != nullptr && !grid->Data.empty()) {
+					for (int corner = 0; corner < 8; corner++) {
+						const glm::vec3 local((corner & 1) ? grid->BoundsMax.x : grid->BoundsMin.x,
+						                      (corner & 2) ? grid->BoundsMax.y : grid->BoundsMin.y,
+						                      (corner & 4) ? grid->BoundsMax.z : grid->BoundsMin.z);
+						b.expand(glm::vec3(volume.Transform * glm::vec4(local, 1.0f)));
+					}
+				}
+				else
+					b = { glm::vec3(0.0f), glm::vec3(0.0f) };
+				boxes.push_back(b);
+			}
+
 			return boxes;
 		}
 
@@ -185,6 +203,11 @@ namespace Lucerna {
 			g.RoughnessTexture = layerOf(m.RoughnessTexture);
 			g.MetallicTexture = layerOf(m.MetallicTexture);
 			g.EmissiveTexture = layerOf(m.EmissiveTexture);
+			g.VolumeDensity = m.VolumeDensity;
+			g.VolumeAnisotropy = std::clamp(m.VolumeAnisotropy, -0.99f, 0.99f);
+			g.VolumeColor = m.VolumeColor;
+			g.VolumeOnly = m.VolumeOnly;
+			g.VolumeNoise = m.VolumeNoise;
 			return g;
 		}
 	}
@@ -198,7 +221,7 @@ namespace Lucerna {
 
 	RenderScene::~RenderScene() {
 		VulkanContext& vk = VulkanContext::Get();
-		for (GpuBuffer* buffer : { &m_Spheres, &m_Materials, &m_Quads, &m_Meshes, &m_Lights, &m_TriPositions, &m_TriNormals, &m_TriUVs, &m_EmissiveBuffer })
+		for (GpuBuffer* buffer : { &m_Spheres, &m_Materials, &m_Quads, &m_Meshes, &m_Lights, &m_TriPositions, &m_TriNormals, &m_TriUVs, &m_EmissiveBuffer, &m_Volumes, &m_GridData })
 			vk.DestroyBuffer(*buffer);
 		vk.DestroyImage(m_Environment);
 		vkDestroySampler(vk.Device(), m_EnvironmentSampler, nullptr);
@@ -370,20 +393,30 @@ namespace Lucerna {
 			Upload(m_Spheres, spheres.data(), sizeof(GpuSphere) * spheres.size());
 			Upload(m_Quads, quads.data(), sizeof(GpuQuad) * quads.size());
 			m_NumSpheres = static_cast<int>(spheres.size());
+			m_NumQuads = static_cast<int>(quads.size());
 		}
-		if (changes & PrimitivesChanged) {
+		if (changes & GridsChanged)
+			m_GridsDirty = true;
+		if ((changes & (VolumesChanged | GridsChanged)) || materialsAdded) {
+			PROFILE_SCOPE("Volumes");
+			BuildVolumes(scene, assets);
+		}
+		if (changes & (PrimitivesChanged | VolumesChanged | GridsChanged)) {
 			PROFILE_SCOPE("Primitive BLAS build");
 			m_Accel.BuildPrimitives(PrimitiveBounds(scene, assets));
 		}
-		if (changes & (GeometryChanged | InstancesChanged | MeshesChanged | PrimitivesChanged)) {
+		if (changes & (GeometryChanged | InstancesChanged | MeshesChanged | PrimitivesChanged | VolumesChanged | GridsChanged)) {
 			PROFILE_SCOPE("TLAS build");
 			m_Accel.BuildTopLevel(m_MeshInfos, m_InstanceBlas);
 		}
 
 		if (changes & (MaterialsChanged | TexturesChanged)) {
 			std::vector<GpuMaterial> materials;
-			for (const Material& m : assets.Materials())
+			m_HasVolumes = false;
+			for (const Material& m : assets.Materials()) {
 				materials.push_back(ToGpu(m, m_TextureLayer));
+				m_HasVolumes |= m.VolumeOnly > 0.5f || m.VolumeDensity > 0.0f;
+			}
 			Upload(m_Materials, materials.data(), sizeof(GpuMaterial) * materials.size());
 			m_NumMaterials = static_cast<int>(materials.size());
 		}
@@ -555,6 +588,43 @@ namespace Lucerna {
 		}
 		for (size_t i = 0; i < lights.size(); i++)
 			lights[i].Pick = glm::vec4(static_cast<float>(std::max(power[i], 0.0f) / total), table[i].Prob, static_cast<float>(table[i].Alias), 0.0f);
+	}
+
+	// Le griglie VDB e le loro istanze (ADR 0028). Le griglie stanno una dopo l'altra in un buffer,
+	// ognuna a un offset multiplo di 32 byte come vuole NanoVDB; si ricaricano solo se cambiano.
+	void RenderScene::BuildVolumes(const Scene& scene, const AssetLibrary& assets) {
+		if (m_GridsDirty) {
+			std::vector<uint32_t> data;
+			m_GridOffset.clear();
+			for (const auto& grid : assets.Grids()) {
+				if (grid.Data.empty())
+					continue;
+				data.resize((data.size() + 7) / 8 * 8, 0u);
+				m_GridOffset[grid.Id] = static_cast<uint32_t>(data.size() * 4);
+				data.insert(data.end(), grid.Data.begin(), grid.Data.end());
+			}
+			Upload(m_GridData, data.data(), data.size() * 4, MemoryCategory::SceneBuffers);
+			m_GridsDirty = false;
+		}
+
+		std::vector<GpuVolume> volumes;
+		for (const VolumeInstance& instance : scene.Volumes()) {
+			GpuVolume v;
+			v.Transform = instance.Transform;
+			v.InvTransform = glm::inverse(instance.Transform);
+			v.Material = MaterialIndexOf(instance.Material);
+			const auto* grid = assets.FindGrid(instance.Grid);
+			const auto offset = m_GridOffset.find(instance.Grid);
+			if (grid != nullptr && offset != m_GridOffset.end()) {
+				v.BoundsMin = glm::vec4(grid->BoundsMin, 0.0f);
+				v.BoundsMax = glm::vec4(grid->BoundsMax, 0.0f);
+				v.GridOffset = offset->second;
+				v.MaxValue = grid->MaxValue;
+			}
+			volumes.push_back(v);
+		}
+		Upload(m_Volumes, volumes.data(), sizeof(GpuVolume) * volumes.size());
+		m_NumVolumes = static_cast<int>(volumes.size());
 	}
 
 	void RenderScene::BuildLights(const Scene& scene, const AssetLibrary& assets) {

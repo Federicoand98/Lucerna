@@ -108,6 +108,58 @@ namespace Lucerna {
 				m_Selection = Select(SelectionType::Light, m_Scene.AddLight(light, spot ? "Spot light" : "Point light"));
 				m_GizmoOperation = ImGuizmo::TRANSLATE;
 			});
+		// La nebbia (ADR 0028): un box poco piu' grande della scena, con un materiale volume senza
+		// superficie. I raggi che ne escono vedono il cielo non attenuato.
+		add("add.fog", "Add", "Fog volume", ICON_SKY, ImGuiKey_None, [this] {
+			AABB bounds;
+			for (const Sphere& sphere : m_Scene.Spheres()) {
+				bounds.expand(glm::vec3(sphere.Position) - sphere.Position.w);
+				bounds.expand(glm::vec3(sphere.Position) + sphere.Position.w);
+			}
+			for (const Quad& quad : m_Scene.Quads()) {
+				const float k = glm::length(glm::cross(glm::vec3(quad.U), glm::vec3(quad.V)));
+				const glm::vec3 llc(quad.PositionLLC);
+				const glm::vec3 e1 = k > 1e-8f ? glm::vec3(quad.U) * (quad.Width / k) : glm::vec3(0.0f);
+				const glm::vec3 e2 = k > 1e-8f ? glm::vec3(quad.V) * (quad.Height / k) : glm::vec3(0.0f);
+				for (const glm::vec3& corner : { llc, llc + e1, llc + e2, llc + e1 + e2 })
+					bounds.expand(corner);
+			}
+			for (const Mesh& mesh : m_Scene.Meshes()) {
+				const AABB box = WorldBounds(mesh, m_Assets);
+				if (box.min.x <= box.max.x) {
+					bounds.expand(box.min);
+					bounds.expand(box.max);
+				}
+			}
+			for (const PunctualLight& light : m_Scene.PunctualLights())
+				bounds.expand(light.Position);
+			bounds.expand(m_Camera.GetPosition()); // la camera dentro: la pila dei mezzi parte vuota, vedi sotto
+			if (bounds.min.x > bounds.max.x)
+				bounds = { glm::vec3(-5.0f), glm::vec3(5.0f) };
+			const glm::vec3 margin = 0.02f * (bounds.max - bounds.min) + glm::vec3(0.01f);
+
+			Material fog = CreateDefaultPrincipled(glm::vec4(1.0f));
+			fog.VolumeOnly = 1.0f;
+			fog.VolumeDensity = 0.05f;
+			fog.VolumeAnisotropy = 0.3f;
+			const ObjectId material = m_Assets.AddMaterial(fog, "Fog");
+			m_Scene.CreateBox(bounds.min - margin, bounds.max + margin, material);
+			m_Selection = Select(SelectionType::Box, static_cast<int>(m_Scene.Boxes().size()) - 1);
+			m_EditedMaterial = material;
+		});
+
+		// Una griglia VDB da un file (ADR 0028), davanti alla camera, col suo materiale fumo
+		add("add.vdb", "Add", "Volume (VDB)...", ICON_SKY, ImGuiKey_None, [this] {
+			const auto selection = pfd::open_file("Add volume", "models", { "OpenVDB / NanoVDB", "*.vdb *.nvdb" }).result();
+			if (selection.empty())
+				return;
+			const size_t before = m_Scene.Volumes().size();
+			AddFile(selection[0], m_Scene, m_Assets, glm::translate(glm::mat4(1.0f), SpawnPosition()), EnsureMaterialExists());
+			if (m_Scene.Volumes().size() > before) {
+				m_Selection = Select(SelectionType::Volume, static_cast<int>(m_Scene.Volumes().size()) - 1);
+				m_GizmoOperation = ImGuizmo::TRANSLATE;
+			}
+		});
 		// le mesh e le luci di un file (issue #27): lo stesso file aggiunto due volte si carica una
 		// volta sola, le istanze dividono la geometria
 		add("add.model", "Add", "Model...", ICON_MESH, ImGuiKey_None, [this] {
@@ -297,7 +349,7 @@ namespace Lucerna {
 	}
 
 	void Application::DrawAddItems() {
-		for (const char* id : { "add.sphere", "add.box", "add.quad", "add.point_light", "add.spot_light", "add.model" })
+		for (const char* id : { "add.sphere", "add.box", "add.quad", "add.point_light", "add.spot_light", "add.model", "add.vdb", "add.fog" })
 			MenuAction(id);
 	}
 
@@ -338,6 +390,12 @@ namespace Lucerna {
 			Mesh mesh = m_Scene.Meshes()[index];
 			mesh.Transform = glm::translate(glm::mat4(1.0f), offset) * mesh.Transform;
 			copy = Select(SelectionType::Mesh, m_Scene.AddMesh(mesh, name));
+			break;
+		}
+		case SelectionType::Volume: {
+			VolumeInstance volume = m_Scene.Volumes()[index];
+			volume.Transform = glm::translate(glm::mat4(1.0f), offset) * volume.Transform;
+			copy = Select(SelectionType::Volume, m_Scene.AddVolume(volume, name));
 			break;
 		}
 		case SelectionType::Light: {

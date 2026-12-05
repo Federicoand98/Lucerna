@@ -67,6 +67,33 @@ namespace Lucerna {
 		return missing;
 	}
 
+	const SceneObject<VolumeGrid>* AssetLibrary::FindGrid(const GridSource& source) const {
+		for (const auto& grid : m_Grids)
+			if (grid.Source == source)
+				return &grid;
+		return nullptr;
+	}
+
+	const SceneObject<VolumeGrid>* AssetLibrary::FindGrid(const ObjectId& id) const {
+		const int index = m_Grids.IndexOf(id);
+		return index >= 0 ? &m_Grids[index] : nullptr;
+	}
+
+	ObjectId AssetLibrary::AddGrid(const VolumeGrid& grid, const std::string& name) {
+		Touch(GridsChanged);
+		return m_Grids.Add(grid, name).Id;
+	}
+
+	std::vector<VolumeGrid*> AssetLibrary::GridsWithoutData() {
+		std::vector<VolumeGrid*> missing;
+		for (auto& grid : m_Grids)
+			if (grid.Data.empty())
+				missing.push_back(&grid);
+		if (!missing.empty())
+			Touch(GridsChanged);
+		return missing;
+	}
+
 	bool AssetLibrary::Rename(const ObjectId& id, const std::string& name) {
 		auto rename = [&](auto& list) {
 			if (auto* object = list.Find(id)) {
@@ -76,13 +103,14 @@ namespace Lucerna {
 			}
 			return false;
 		};
-		return rename(m_Materials) || rename(m_Textures) || rename(m_Meshes);
+		return rename(m_Materials) || rename(m_Textures) || rename(m_Meshes) || rename(m_Grids);
 	}
 
 	void AssetLibrary::Clear() {
 		m_Materials.clear();
 		m_Textures.clear();
 		m_Meshes.clear();
+		m_Grids.clear();
 		Touch(AssetChanges);
 	}
 

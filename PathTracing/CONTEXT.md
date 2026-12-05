@@ -95,6 +95,24 @@ _Avoid_: bump map, height map
 Una soglia sull'alpha di una texture che decide dove la superficie esiste: sotto la soglia il raggio la attraversa come se non ci fosse, ombre comprese. È tutto o niente: non c'è trasparenza parziale.
 _Avoid_: transparency, opacity, cutout (ok)
 
+### Volumi
+
+**Mezzo**:
+Lo spazio dentro un oggetto in cui la luce viene assorbita e diffusa lungo il cammino, non solo sulle superfici: nebbia, fumo, l'interno di un vetro colorato o di una giada. Lo descrive il materiale con densità, colore di scattering (albedo) e anisotropia; la densità può essere uniforme, data dal rumore procedurale o letta da una griglia VDB.
+_Avoid_: participating medium (ok), fog material, volumetrics
+
+**Volume**:
+Un oggetto della scena che contiene un Mezzo. Può essere un oggetto qualunque, chiuso, con un materiale che ha un Mezzo, oppure un'istanza di una griglia VDB, che ha come contenitore la scatola della griglia.
+_Avoid_: volume object, smoke box
+
+**Confine**:
+La superficie di un Volume il cui materiale non ha superficie: il raggio la attraversa senza riflettersi né deviare, e cambia solo il Mezzo in cui si trova. Una superficie vera, come il vetro, è anch'essa il bordo di un Mezzo, ma riflette e rifrange.
+_Avoid_: null surface (ok nel codice), invisible wall
+
+**Trasmittanza**:
+La frazione di luce che attraversa un tratto di Mezzo senza essere assorbita né diffusa: exp(−σ·d) con densità uniforme. Il raggio d'ombra la moltiplica per ogni Mezzo che attraversa, invece di essere solo libero o bloccato.
+_Avoid_: transparency, opacity, attenuation (ok)
+
 ### Impostazioni
 
 **Impostazioni di render**:

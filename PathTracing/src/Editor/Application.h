@@ -46,7 +46,8 @@ namespace Lucerna {
 		Quad = 1,
 		Mesh = 2,
 		Box = 3,
-		Light = 4   // luce punto o spot: nessun raggio la colpisce, si seleziona dall'outliner
+		Light = 4,  // luce punto o spot: nessun raggio la colpisce, si seleziona dall'outliner
+		Volume = 5  // istanza di una griglia VDB (ADR 0028): un Confine, si seleziona dall'outliner
 	};
 
 	// Cosa e' selezionato: il tipo e l'id dell'oggetto (issue #23). L'indice nella sua lista si
@@ -58,7 +59,7 @@ namespace Lucerna {
 		bool IsValid() const { return Type != SelectionType::None && !Id.IsNil(); }
 		// una sfera non ha orientamento, un box e' axis-aligned: niente rotazione.
 		// La rotazione di una luce orienta lo spot.
-		bool SupportsRotation() const { return Type == SelectionType::Quad || Type == SelectionType::Mesh || Type == SelectionType::Light; }
+		bool SupportsRotation() const { return Type == SelectionType::Quad || Type == SelectionType::Mesh || Type == SelectionType::Light || Type == SelectionType::Volume; }
 	};
 
 	// Le viste di debug del renderer (View > Debug view), nell'ordine di ViewSettings::AOVView

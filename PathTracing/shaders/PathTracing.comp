@@ -15,6 +15,7 @@ layout (local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #include "pt/scene.glsl"
 #include "pt/bsdf.glsl"
 #include "pt/lights.glsl"
+#include "pt/volume.glsl"
 #include "pt/reprojection.glsl"
 #include "pt/integrator.glsl"
 
@@ -35,7 +36,7 @@ void main() {
         vec2 pickNdc = (vec2(texelCoord) + 0.5) / vec2(imageResultSize) * 2.0 - 1.0;
         Ray pickRay = CalculateRayFromCamera(inverseProjection, inverseView, cameraPosition, pickNdc);
 
-        HitInfo pickHit = TraceRay(pickRay, 0.0);
+        HitInfo pickHit = TraceSurface(pickRay, 0.0); // i Confini si selezionano dall'Outliner
         pickType = pickHit.ObjectType;
         pickIndex = pickHit.ObjectIndex;
         pickDistance = pickHit.HitDistance; // < 0 se il raggio non colpisce niente

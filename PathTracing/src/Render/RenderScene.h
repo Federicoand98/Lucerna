@@ -51,6 +51,8 @@ namespace Lucerna {
 		const GpuBuffer& TriUVs() const { return m_TriUVs; }
 		const GpuBuffer& Lights() const { return m_Lights; }
 		const GpuBuffer& EmissiveSamples() const { return m_EmissiveBuffer; }
+		const GpuBuffer& Volumes() const { return m_Volumes; }   // le istanze delle griglie VDB (ADR 0028)
+		const GpuBuffer& GridData() const { return m_GridData; } // i buffer NanoVDB, uno dopo l'altro
 		const VkAccelerationStructureKHR& TopLevel() const { return m_Accel.TopLevel(); }
 		const AccelStats& Accel() const { return m_Accel.Stats(); }
 		std::vector<MeshAccelRow> MeshAccel() const; // una riga per asset con un BLAS
@@ -63,17 +65,21 @@ namespace Lucerna {
 		int NumLights() const { return m_NumLights; }
 		int NumSpheres() const { return m_NumSpheres; }
 		int NumMaterials() const { return m_NumMaterials; }
+		int NumQuads() const { return m_NumQuads; }
+		int NumVolumes() const { return m_NumVolumes; }
 		const glm::vec3& BackgroundColor() const { return m_BackgroundColor; }
 		bool EnvironmentMapping() const { return m_EnvironmentMapping; }
 		const glm::vec4& SunDirection() const { return m_SunDirection; } // xyz verso il Sole, w = cos del raggio
 		const glm::vec4& SunRadiance() const { return m_SunRadiance; }   // rgb, w = angolo solido; zero se spento
 		float SunPick() const { return m_SunPick; } // la probabilita' con cui la NEE sceglie il Sole (ADR 0026)
+		bool HasVolumes() const { return m_HasVolumes || m_NumVolumes > 0; } // qualche Mezzo diffonde o e' un Confine (ADR 0028)
 
 	private:
 		void BuildGeometry(const Scene& scene, const AssetLibrary& assets);
 		void BuildMeshInfos(const Scene& scene, const AssetLibrary& assets);
 		void PickByPower(std::vector<GPULight>& lights, const Scene& scene, const AssetLibrary& assets) const;
 		void BuildLights(const Scene& scene, const AssetLibrary& assets);
+		void BuildVolumes(const Scene& scene, const AssetLibrary& assets);
 		float MaterialIndexOf(const ObjectId& id) const; // -1 = nessun materiale
 		void Upload(GpuBuffer& buffer, const void* data, size_t bytes, MemoryCategory category = MemoryCategory::SceneBuffers);
 		void LoadEnvironment();
@@ -81,6 +87,8 @@ namespace Lucerna {
 	private:
 		GpuBuffer m_Spheres, m_Materials, m_Quads, m_Meshes, m_Lights;
 		GpuBuffer m_TriPositions, m_TriNormals, m_TriUVs;
+		GpuBuffer m_Volumes, m_GridData;
+		std::unordered_map<ObjectId, uint32_t> m_GridOffset; // griglia -> byte nel buffer delle griglie
 		SceneAccel m_Accel;
 
 		TextureArray m_AlbedoTextures;
@@ -111,11 +119,13 @@ namespace Lucerna {
 		std::vector<MeshInfo> m_MeshInfos;    // per istanza: l'ingresso della TLAS
 		std::vector<int> m_InstanceBlas;      // per istanza: il BLAS del suo asset, -1 = nessuno
 
-		int m_NumLights = 0, m_NumSpheres = 0, m_NumMaterials = 0;
+		int m_NumLights = 0, m_NumSpheres = 0, m_NumMaterials = 0, m_NumQuads = 0, m_NumVolumes = 0;
 		glm::vec3 m_BackgroundColor{ 0.0f };
 		bool m_EnvironmentMapping = false;
 		glm::vec4 m_SunDirection{ 0.0f }, m_SunRadiance{ 0.0f };
 		float m_SunPick = 0.0f;
+		bool m_HasVolumes = false;
+		bool m_GridsDirty = true; // griglie ricaricate (stesso id, dati nuovi): il buffer va rifatto
 	};
 }
 

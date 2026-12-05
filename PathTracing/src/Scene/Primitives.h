@@ -51,6 +51,19 @@ namespace Lucerna {
         return std::make_tuple(Field("transform", &Mesh::Transform), Field("asset", &Mesh::Asset), Field("material", &Mesh::Material));
     }
 
+    // Un'istanza di una griglia VDB (ADR 0028): il fumo piazzato nella scena. Transform porta lo
+    // spazio della griglia nel mondo; il materiale da' albedo, anisotropia e un moltiplicatore di
+    // densita'. Il suo contenitore e' la scatola della griglia, un Confine.
+    struct VolumeInstance {
+        glm::mat4 Transform{ 1.0f };
+        ObjectId Grid;      // una VolumeGrid della AssetLibrary
+        ObjectId Material;
+    };
+
+    constexpr auto JsonFields(const VolumeInstance*) {
+        return std::make_tuple(Field("transform", &VolumeInstance::Transform), Field("grid", &VolumeInstance::Grid), Field("material", &VolumeInstance::Material));
+    }
+
     struct Sphere {
         glm::vec4 Position{0.0f}; // (x, y, z, RADIUS)
         ObjectId Material;

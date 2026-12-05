@@ -5,6 +5,33 @@ Ray CalculateRayFromCamera(mat4 inverseProj, mat4 inverseView, vec3 cameraPos, v
     return Ray(cameraPos, rayDirection, 0);
 }
 
+// Il tipo di oggetto di un'istanza VDB: dopo sfere (0), quad (1), mesh (2), box e luci, che sono
+// solo della CPU (ADR 0028)
+const int OBJECT_VOLUME = 5;
+
+// Dove il raggio entra ed esce dalla scatola di un'istanza VDB, nello spazio della griglia: la
+// direzione non si normalizza, cosi' t resta quello del mondo. false = non la tocca.
+bool VolumeSlab(Ray ray, int v, out float tNear, out float tFar) {
+    Volume vol = Volumes[v];
+    tNear = 0.0; tFar = -1.0;
+    if(vol.GridOffset == 0xFFFFFFFFu)
+        return false;
+    vec3 o = (vol.InvTransform * vec4(ray.Origin, 1.0)).xyz;
+    vec3 d = mat3(vol.InvTransform) * ray.Direction;
+    vec3 inv = 1.0 / d;
+    vec3 t0 = (vol.BoundsMin.xyz - o) * inv, t1 = (vol.BoundsMax.xyz - o) * inv;
+    vec3 lo = min(t0, t1), hi = max(t0, t1);
+    tNear = max(max(lo.x, lo.y), lo.z);
+    tFar = min(min(hi.x, hi.y), hi.z);
+    return tFar >= max(tNear, 0.0);
+}
+
+// Un materiale con un interno (ADR 0028): il vetro (il suo assorbimento), un Mezzo che diffonde,
+// un Confine. Solo per loro una faccia vista da dietro e' un interno.
+bool HasMedium(Material m) {
+    return m.RefractionProbability > 0.0 || m.VolumeDensity > 0.0 || m.VolumeOnly > 0.5;
+}
+
 HitInfo NoHit() {
     return HitInfo(-1.0, vec3(0.0), vec3(0.0), -1, -1, false, vec2(0.0), -1, vec3(0.0), -1);
 }
@@ -70,7 +97,21 @@ HitInfo HandleHit(Ray ray, float hitDistance, int index, int objType, bool insid
 
         hitPosition += closestPosition;
 
-        hit = HitInfo(hitDistance, hitPosition, normal, index, 1, insideHit, uv, int(Quads[index].MaterialIndex), normal, -1);
+        // un quad e' l'interno di qualcosa solo come faccia di un box, che ha le normali verso fuori
+        bool inside = insideHit && HasMedium(Materials[clamp(int(quad.MaterialIndex), 0, numMaterials - 1)]);
+        hit = HitInfo(hitDistance, hitPosition, normal, index, 1, inside, uv, int(Quads[index].MaterialIndex), normal, -1);
+    }
+    else if(objType == OBJECT_VOLUME) {
+        // la scatola di un VDB: un Confine, la normale e' quella della faccia nello spazio della griglia
+        Volume vol = Volumes[index];
+        vec3 hitPosition = ray.Origin + ray.Direction * hitDistance;
+        vec3 local = (vol.InvTransform * vec4(hitPosition, 1.0)).xyz;
+        vec3 halfSize = max(0.5 * (vol.BoundsMax.xyz - vol.BoundsMin.xyz), vec3(1e-6));
+        vec3 q = (local - 0.5 * (vol.BoundsMin.xyz + vol.BoundsMax.xyz)) / halfSize;
+        vec3 a = abs(q);
+        vec3 n = a.x > a.y && a.x > a.z ? vec3(sign(q.x), 0, 0) : (a.y > a.z ? vec3(0, sign(q.y), 0) : vec3(0, 0, sign(q.z)));
+        vec3 normal = normalize(transpose(mat3(vol.InvTransform)) * n);
+        hit = HitInfo(hitDistance, hitPosition, normal, index, OBJECT_VOLUME, insideHit, vec2(0.0), int(vol.Material), normal, -1);
     }
     else if(objType == 2) { // MESH
         // il raggio e' in world space e t e' lo stesso nei due spazi (direzione locale
@@ -105,11 +146,11 @@ HitInfo HandleHit(Ray ray, float hitDistance, int index, int objType, bool insid
             normal = -normal;
 
         // Per le mesh insideHit dice solo che la faccia e' vista da dietro. Un interno ce l'ha
-        // solo un materiale rifrattivo: una mesh aperta e opaca (un muro, una tenda) vista da
-        // dietro e' una superficie normale, non un mezzo che assorbe. Chi usa Inside ribalta
+        // solo un materiale con un Mezzo (vetro, volume, Confine): una mesh aperta e opaca (un
+        // muro, una tenda) vista da dietro e' una superficie normale. Chi usa Inside ribalta
         // la normale, quindi qui va lasciata concorde col raggio.
         Material material = Materials[clamp(triMaterial, 0, numMaterials - 1)];
-        bool inside = insideHit && material.RefractionProbability > 0.0;
+        bool inside = insideHit && HasMedium(material);
         if(inside)
             normal = -normal;
 
@@ -144,9 +185,15 @@ float IntersectProcedural(Ray ray, int primitive, float tMin) {
             return -1.0;
         return t1 >= tMin ? t1 : (t2 >= tMin ? t2 : -1.0);
     }
-    Quad quad = Quads[primitive - numSpheres];
-    float t = HitQuad(ray, quad);
-    return t >= tMin ? t : -1.0;
+    if(primitive < numSpheres + numQuads) {
+        Quad quad = Quads[primitive - numSpheres];
+        float t = HitQuad(ray, quad);
+        return t >= tMin ? t : -1.0;
+    }
+    float tNear, tFar;
+    if(!VolumeSlab(ray, primitive - numSpheres - numQuads, tNear, tFar))
+        return -1.0;
+    return tNear >= tMin ? tNear : (tFar >= tMin ? tFar : -1.0);
 }
 
 // Promuove un candidato procedurale a intersezione, se e' davanti a cio' che c'e' gia'.
@@ -194,8 +241,7 @@ bool AlphaPasses(rayQueryEXT query) {
 // contatore del profiler. Contare sempre costa un'addizione; l'atomic c'e' solo con countRays.
 uint raysTraced = 0u;
 
-HitInfo TraceRay(Ray ray, float lod) {
-    const float tMax = 100000.0;
+HitInfo TraceRayMax(Ray ray, float lod, float tMax) {
     raysTraced++;
     rayQueryEXT query;
     // Niente gl_RayFlagsOpaqueEXT: forzerebbe opache anche le geometrie mascherate. Le altre
@@ -230,7 +276,107 @@ HitInfo TraceRay(Ray ray, float lod) {
         HitSphere(ray, sphere, t1, t2);
         return HandleHit(ray, t, primitive, 0, t == t2, 0.0, 0.0, -1, lod);
     }
-    return HandleHit(ray, t, primitive - numSpheres, 1, false, 0.0, 0.0, -1, lod);
+    if(primitive < numSpheres + numQuads) {
+        Quad quad = Quads[primitive - numSpheres];
+        return HandleHit(ray, t, primitive - numSpheres, 1, dot(ray.Direction, cross(quad.U.xyz, quad.V.xyz)) > 0.0, 0.0, 0.0, -1, lod);
+    }
+    // un VDB: si esce dalla scatola se si era gia' dentro (il punto e' l'uscita, non l'entrata)
+    int v = primitive - numSpheres - numQuads;
+    float tNear, tFar;
+    VolumeSlab(ray, v, tNear, tFar);
+    return HandleHit(ray, t, v, OBJECT_VOLUME, tNear < 1e-4, 0.0, 0.0, -1, lod);
+}
+
+HitInfo TraceRay(Ray ray, float lod) {
+    return TraceRayMax(ray, lod, 100000.0);
+}
+
+// Un Confine (ADR 0028): la scatola di un VDB, o una superficie con un materiale senza superficie
+bool IsBoundary(HitInfo hit) {
+    return hit.ObjectType == OBJECT_VOLUME || Materials[clamp(hit.MaterialIndex, 0, numMaterials - 1)].VolumeOnly > 0.5;
+}
+
+// Quello che serve a raggi d'ombra e sonda della camera, senza normali ne' UV (ADR 0028): dove,
+// se e' un Confine, il mezzo della superficie e se il raggio ne esce
+struct BoundaryHit {
+    float T;        // < 0 = niente fino a tMax
+    bool Boundary;
+    bool HasMedium; // un materiale con un interno (o un VDB)
+    bool Inside;    // il raggio esce dal mezzo
+    int Medium;     // come MediumOf: il materiale, o -2 - l'istanza VDB
+};
+
+BoundaryHit TraceBoundary(Ray ray, float tMax) {
+    BoundaryHit b = BoundaryHit(-1.0, false, false, false, -1);
+    raysTraced++;
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, topLevel, gl_RayFlagsNoneEXT, 0xFF, ray.Origin, 1e-5, ray.Direction, tMax);
+    while(rayQueryProceedEXT(query)) {
+        if(rayQueryGetIntersectionTypeEXT(query, false) == gl_RayQueryCandidateIntersectionAABBEXT)
+            CommitProcedural(query, ray, 1e-4, tMax);
+        else if(AlphaPasses(query))
+            rayQueryConfirmIntersectionEXT(query);
+    }
+    uint type = rayQueryGetIntersectionTypeEXT(query, true);
+    if(type == gl_RayQueryCommittedIntersectionNoneEXT)
+        return b;
+    b.T = rayQueryGetIntersectionTEXT(query, true);
+    int primitive = rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
+    bool back = false;
+    if(type == gl_RayQueryCommittedIntersectionTriangleEXT) {
+        int mesh = rayQueryGetIntersectionInstanceCustomIndexEXT(query, true);
+        int index = TriangleIndex(mesh, rayQueryGetIntersectionGeometryIndexEXT(query, true), primitive);
+        b.Medium = TriUVs[index].A.z >= 0.0 ? int(TriUVs[index].A.z) : int(Meshes[mesh].MaterialIndex);
+        back = !rayQueryGetIntersectionFrontFaceEXT(query, true);
+    } else if(primitive < numSpheres) {
+        float t1, t2;
+        HitSphere(ray, Spheres[primitive], t1, t2);
+        b.Medium = int(Spheres[primitive].Mat);
+        back = b.T == t2;
+    } else if(primitive < numSpheres + numQuads) {
+        Quad quad = Quads[primitive - numSpheres];
+        b.Medium = int(quad.MaterialIndex);
+        back = dot(ray.Direction, cross(quad.U.xyz, quad.V.xyz)) > 0.0;
+    } else {
+        int v = primitive - numSpheres - numQuads;
+        float tNear, tFar;
+        VolumeSlab(ray, v, tNear, tFar);
+        b.Medium = -2 - v;
+        b.Boundary = b.HasMedium = true;
+        b.Inside = tNear < 1e-4;
+        return b;
+    }
+    Material m = Materials[clamp(b.Medium, 0, numMaterials - 1)];
+    b.Medium = clamp(b.Medium, 0, numMaterials - 1);
+    b.Boundary = m.VolumeOnly > 0.5;
+    b.HasMedium = HasMedium(m);
+    b.Inside = back && b.HasMedium;
+    return b;
+}
+
+// Il passo oltre un Confine: dall'altra parte della superficie rispetto a da dove arriva il raggio
+vec3 BeyondBoundary(HitInfo hit, vec3 dir) {
+    vec3 n = dot(hit.GeoNormal, dir) > 0.0 ? hit.GeoNormal : -hit.GeoNormal;
+    return hit.HitPosition + n * 0.001;
+}
+
+// La prima superficie vera, attraverso i Confini: la vedono gli AOV e il picking (ADR 0028).
+// HitDistance resta dall'origine del raggio.
+HitInfo TraceSurface(Ray ray, float lod) {
+    float travelled = 0.0;
+    for(int k = 0; k < 8; k++) {
+        HitInfo hit = TraceRay(ray, lod);
+        if(hit.HitDistance < 0.0)
+            return hit;
+        if(!IsBoundary(hit)) {
+            hit.HitDistance += travelled;
+            return hit;
+        }
+        vec3 next = BeyondBoundary(hit, ray.Direction);
+        travelled += dot(next - ray.Origin, ray.Direction);
+        ray.Origin = next;
+    }
+    return NoHit();
 }
 
 // Shadow ray: c'e' un occlusore tra origin e la luce (entro maxDist)? Si ferma al primo.

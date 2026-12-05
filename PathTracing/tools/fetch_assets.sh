@@ -9,6 +9,8 @@
 #   breakfast  Breakfast Room (McGuire Computer Graphics Archive), ~6 MB  -> 11-breakfast-room
 #   bistro     Amazon Lumberyard Bistro (McGuire Archive), ~1.4 GB        -> 12-bistro
 #   zeroday    Zero-Day di Beeple (NVIDIA ORCA), ~1.1 GB                  -> 13-zero-day
+#   cloud      bunny_cloud, modello di esempio di OpenVDB (ASWF), ~80 MB    -> 16-volumes
+#              (un .vdb: lo apre solo una build con OpenVDB, ADR 0028)
 # Zero-Day arriva in FBX con texture DDS: si converte in glTF con Blender (BLENDER=<eseguibile>,
 # altrimenti "blender" dal PATH) e Python con Pillow e numpy (PYTHON=<interprete>), vedi tools/zero_day.
 # Ogni download e' fissato a una versione e verificato con SHA-256. Le licenze stanno accanto ai
@@ -83,6 +85,17 @@ fetch_breakfast() {
     echo "Breakfast Room installed in $dest"
 }
 
+fetch_cloud() {
+    local dest="$models/BunnyCloud"
+    [ -f "$dest/bunny_cloud.vdb" ] && { echo "bunny_cloud is already in $dest"; return; }
+    echo "Downloading bunny_cloud (about 80 MB)..."
+    download "https://artifacts.aswf.io/io/aswf/openvdb/models/bunny_cloud.vdb/1.0.0/bunny_cloud.vdb-1.0.0.zip" "$tmp/bunny_cloud.zip" \
+        2db213e310c5f84b02512bd892b12053adf48895445f3bbac3922cb140d19aa3
+    mkdir -p "$dest"
+    unzip -oq "$tmp/bunny_cloud.zip" -d "$dest"
+    echo "bunny_cloud installed in $dest"
+}
+
 fetch_bistro() {
     local dest="$models/Bistro"
     [ -f "$dest/Exterior/exterior.obj" ] && { echo "Bistro is already in $dest"; return; }
@@ -145,12 +158,12 @@ fetch_zeroday() {
     echo "Zero-Day installed in $dest"
 }
 
-all=(sponza helmet spheres breakfast bistro zeroday)
+all=(sponza helmet spheres breakfast bistro zeroday cloud)
 if [ $# -eq 0 ]; then assets=("${all[@]}"); else assets=("$@"); fi
 failed=0
 for asset in "${assets[@]}"; do
     case "$asset" in
-        sponza|helmet|spheres|breakfast|bistro|zeroday)
+        sponza|helmet|spheres|breakfast|bistro|zeroday|cloud)
             # Una subshell fuori da ||/if: cosi' set -e vale dentro la funzione (un checksum
             # sbagliato la ferma) e un asset fallito non ferma gli altri
             set +e

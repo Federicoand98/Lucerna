@@ -38,8 +38,54 @@ vec3 PerPixel(vec2 ndc) {
     bool  prevDelta = true;
     vec3  prevPos = ray.Origin;
 
+    // I mezzi in cui si trova il raggio (ADR 0028), a partire da quelli che contengono la camera
+    MediumStack media = CameraMedia(ray.Origin);
+
+    // i conta i vertici del cammino (superfici e scattering nei mezzi); attraversare un Confine
+    // non e' un vertice, e ne bastano un numero limitato per cammino
+    int crossings = 0;
     for(int i = 0; i < rayDepth; i++) {
         HitInfo hit = TraceRay(ray, i == 0 ? 0.0 : SECONDARY_TEXTURE_LOD);
+
+        // Dentro un mezzo il raggio puo' fermarsi prima della superficie: un evento di scattering
+        // (ADR 0028). La fase sceglie la nuova direzione e la NEE la valuta al posto del BSDF.
+        int medium = TopMedium(media);
+        if(medium != -1) {
+            float tScatter; vec3 mediumWeight;
+            bool scattered = SampleMedium(medium, ray, hit.HitDistance < 0.0 ? 100000.0 : hit.HitDistance, tScatter, mediumWeight);
+            throughput *= mediumWeight;
+            if(scattered) {
+                vec3 p = ray.Origin + ray.Direction * tScatter;
+                Material mm = MediumMaterial(medium);
+                float g = mm.VolumeAnisotropy;
+                // Dentro un vetro (vetro torbido, giada) un raggio d'ombra trova sempre la superficie
+                // del vetro, che lo ferma: la NEE non porta niente. Si salta, e il passo conta come
+                // delta per la MIS, cosi' una luce trovata dalla fase ha peso pieno.
+                bool enclosed = medium >= 0 && mm.RefractionProbability > 0.0;
+                if(numLights > 0 && i + 1 < rayDepth && !enclosed) {
+                    vec3 wi; float dist; vec3 Lrad; float pdfLight; bool deltaLight; vec3 target;
+                    if(SampleLight(p, wi, dist, Lrad, pdfLight, deltaLight, target) && pdfLight > 1e-8) {
+                        float phase = PhaseHG(dot(ray.Direction, wi), g);
+                        vec3 tr = ShadowTransmittance(p, target, media);
+                        if(any(greaterThan(tr, vec3(0.0)))) {
+                            float w = deltaLight ? 1.0 : pdfLight / (pdfLight + phase);
+                            light += throughput * phase * tr * Lrad / pdfLight * w;
+                        }
+                    }
+                }
+                float pdfPhase;
+                vec3 dir = SamplePhaseHG(ray.Direction, g, pdfPhase);
+                ray = Ray(p, dir, 0.0);
+                prevPdfBsdf = pdfPhase;
+                prevDelta = enclosed;
+                prevPos = p;
+                float rr = min(max(throughput.x, max(throughput.y, throughput.z)), 1.0);
+                if(rr <= 0.0 || GetRandomFloat() > rr)
+                    break;
+                throughput *= 1.0 / rr;
+                continue;
+            }
+        }
 
         if(hit.HitDistance < 0.0) {
             // L'ambiente non e' nel set NEE (sfondo uniforme -> campionarlo non aiuta): peso 1.
@@ -66,15 +112,21 @@ vec3 PerPixel(vec2 ndc) {
         // da indici fuori range, es. un MTL malformato in un OBJ multi-materiale.
         material = Materials[clamp(hit.MaterialIndex, 0, numMaterials - 1)];
 
+        // Un Confine non e' una superficie: il raggio lo attraversa dritto e cambia solo mezzo
+        if(IsBoundary(hit)) {
+            CrossMedium(media, hit);
+            ray.Origin = BeyondBoundary(hit, ray.Direction);
+            if(++crossings > 64)
+                break;
+            i--; // non e' un vertice del cammino
+            continue;
+        }
+
+        // L'assorbimento dentro il vetro e' nel suo mezzo, applicato sul tratto qui sopra (il
+        // Beer-Lambert di prima, ADR 0028): qui resta da girare le normali verso l'interno
         if(hit.Inside) {
             hit.Normal *= -1.0;
             hit.GeoNormal *= -1.0;
-            // Beer-Lambert: la trasmittanza sul segmento interno e' RefractionColor^distanza,
-            // cioe' RefractionColor e' il colore trasmesso a distanza unitaria (rosso -> vetro
-            // rosso; bianco -> trasparente). L'assorbimento e' -log(colore): usare RefractionColor
-            // direttamente come coefficiente invertirebbe la tinta (rosso -> ciano).
-            vec3 absorption = -log(clamp(vec3(material.RefractionColor), vec3(1e-3), vec3(1.0)));
-            throughput *= exp(-absorption * hit.HitDistance);
         }
 
         vec3 N = hit.Normal;
@@ -116,10 +168,13 @@ vec3 PerPixel(vec2 ndc) {
                         vec3 sorigin = hit.HitPosition + hit.GeoNormal * 0.001;
                         vec3 toTarget = target - sorigin;
                         float shadowDist = length(toTarget);
-                        if(shadowDist > 1e-6 && !Occluded(sorigin, toTarget / shadowDist, shadowDist)) {
+                        // la Trasmittanza dei mezzi attraversati; senza volumi e' 0 o 1 (ADR 0028)
+                        vec3 tr = shadowDist > 1e-6 ? ShadowTransmittance(sorigin, target, media) : vec3(0.0);
+                        if(any(greaterThan(tr, vec3(0.0)))) {
                             // una luce delta la trova solo la NEE: niente da bilanciare
                             float w = deltaLight ? 1.0 : pdfLight / (pdfLight + pdfBsdfDir);
-                            light += throughput * f * dot(N, wi) * Lrad / pdfLight * w;
+                            vec3 direct = throughput * f * dot(N, wi) * Lrad / pdfLight * w;
+                            light += hasVolumes != 0 ? direct * tr : direct;
                         }
                     }
                 }
@@ -131,6 +186,10 @@ vec3 PerPixel(vec2 ndc) {
         vec3 bsdfWeight = BSDF(ray, hit, material, pr, pdfBsdf, delta);
 
         throughput *= bsdfWeight;
+
+        // Una rifrazione attraversa la superficie: il raggio entra nel mezzo dell'oggetto o ne esce
+        if(HasMedium(material) && dot(ray.Origin - hit.HitPosition, hit.GeoNormal) < 0.0)
+            CrossMedium(media, hit);
 
         // Una direzione sopra la normale di shading ma sotto la superficie vera attraverserebbe
         // la geometria: il cammino si chiude (ADR 0007). Succede col normal map e con le normali

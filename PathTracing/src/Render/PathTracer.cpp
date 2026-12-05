@@ -20,6 +20,7 @@ namespace Lucerna {
 			VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
 			VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
 			VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+			VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // volumi e griglie (ADR 0028)
 		};
 
 		// Layout del PickBuffer: due int + un float, tutti scalari 4 byte. La sentinella e' -2,
@@ -70,6 +71,9 @@ namespace Lucerna {
 		frame.SunDirection = scene.SunDirection();
 		frame.SunRadiance = scene.SunRadiance();
 		frame.SunPick = scene.SunPick();
+		frame.HasVolumes = scene.HasVolumes() ? 1 : 0;
+		frame.NumQuads = scene.NumQuads();
+		frame.NumVolumes = scene.NumVolumes();
 		frame.RayDepth = static_cast<int>(container.RayDepth);
 		frame.PickPixel = container.PickPixel;
 		frame.AovView = container.AOVView;
@@ -98,7 +102,7 @@ namespace Lucerna {
 			.Buffer(12, scene.TriPositions()).Buffer(13, scene.Meshes()).Buffer(14, scene.TriNormals()).Buffer(15, m_Pick)
 			.Buffer(16, scene.TriUVs()).Buffer(17, scene.Lights()).AccelerationStructure(18, scene.TopLevel())
 			.Sampler(19, scene.DataTextures().Image(), scene.DataTextures().Sampler(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-			.Buffer(20, m_RayCounter).Image(21, targets.ObjectIds).Buffer(22, scene.EmissiveSamples())
+			.Buffer(20, m_RayCounter).Image(21, targets.ObjectIds).Buffer(22, scene.EmissiveSamples()).Buffer(23, scene.Volumes()).Buffer(24, scene.GridData())
 			.Commit(cmd);
 
 		// ceil: con risoluzioni non multiple di 8 (es. render scale) la divisione intera

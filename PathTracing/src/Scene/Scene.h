@@ -28,6 +28,7 @@ namespace Lucerna {
 		const ObjectList<Box>& Boxes() const { return m_Boxes; }
 		const ObjectList<Mesh>& Meshes() const { return m_Meshes; }  // le istanze; la geometria e' negli asset
 		const ObjectList<PunctualLight>& PunctualLights() const { return m_PunctualLights; }
+		const ObjectList<VolumeInstance>& Volumes() const { return m_Volumes; }
 		const SunParams& Sun() const { return m_Sun; }
 		const SceneCamera& Camera() const { return m_Camera; }
 		const glm::vec3& BackgroundColor() const { return m_BackgroundColor; }
@@ -40,6 +41,7 @@ namespace Lucerna {
 		void Set(const ObjectId& id, const Box& box);      // riscrive anche i suoi 6 quad
 		void Set(const ObjectId& id, const Mesh& mesh);    // transform e materiale; l'asset no
 		void Set(const ObjectId& id, const PunctualLight& light);
+		void Set(const ObjectId& id, const VolumeInstance& volume); // transform e materiale; la griglia no
 		void SetSun(const SunParams& sun);
 		void SetCamera(const SceneCamera& camera);
 		// La vista che naviga porta con se' l'inquadratura (ADR 0011): il renderer vede gia' il
@@ -54,6 +56,7 @@ namespace Lucerna {
 		int AddQuad(const Quad& quad);
 		int AddLight(const PunctualLight& light, const std::string& name);
 		int AddMesh(const Mesh& mesh, const std::string& name);
+		int AddVolume(const VolumeInstance& volume, const std::string& name);
 		void CreateBox(const glm::vec3& a, const glm::vec3& b, const ObjectId& material);
 
 		// Al contrario delle creazioni, le rimozioni NON sono append: invalidano ogni indice
@@ -64,6 +67,7 @@ namespace Lucerna {
 		bool RemoveBox(int boxIndex);     // porta via anche i suoi 6 quad
 		bool RemoveMesh(int meshIndex);   // l'asset resta nella libreria
 		bool RemoveLight(int lightIndex);
+		bool RemoveVolume(int volumeIndex); // la griglia resta nella libreria
 
 		// -1 se il quad e' autonomo, altrimenti l'indice del box che lo possiede
 		int QuadOwnerBox(int quadIndex) const;
@@ -96,6 +100,7 @@ namespace Lucerna {
 		ObjectList<Quad> m_Quads{ "Quad" };        // anche le 6 facce di ogni box, nascoste nell'outliner
 		ObjectList<Box> m_Boxes{ "Box" };
 		ObjectList<Mesh> m_Meshes{ "Mesh" };
+		ObjectList<VolumeInstance> m_Volumes{ "Volume" }; // le istanze delle griglie VDB (ADR 0028)
 	};
 
 	// L'AABB world di un'istanza: quella locale del suo asset, trasformata (vuota se manca)

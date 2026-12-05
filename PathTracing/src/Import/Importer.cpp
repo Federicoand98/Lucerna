@@ -7,12 +7,14 @@ namespace Lucerna {
 
 	std::unique_ptr<Importer> MakeObjImporter();
 	std::unique_ptr<Importer> MakeGltfImporter();
+	std::unique_ptr<Importer> MakeVdbImporter();
 
 	const std::vector<std::unique_ptr<Importer>>& Importers() {
 		static const std::vector<std::unique_ptr<Importer>> importers = [] {
 			std::vector<std::unique_ptr<Importer>> list;
 			list.push_back(MakeObjImporter());
 			list.push_back(MakeGltfImporter());
+			list.push_back(MakeVdbImporter());
 			return list;
 		}();
 		return importers;

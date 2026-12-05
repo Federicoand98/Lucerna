@@ -368,6 +368,11 @@ namespace Lucerna {
 					select(SelectionType::Mesh, i);
 			}
 
+		if (!m_Scene.Volumes().empty() && OutlinerGroup("Volumes", m_Scene.Volumes().size(), true))
+			for (int i = 0; i < static_cast<int>(m_Scene.Volumes().size()); i++)
+				if (OutlinerRow(ICON_SKY, Theme::Text, m_Scene.Volumes()[i].Name, isSelected(SelectionType::Volume, i), "VDB"))
+					select(SelectionType::Volume, i);
+
 		if (OutlinerGroup("Spheres", m_Scene.Spheres().size(), m_Scene.Spheres().size() <= 32))
 			for (int i = 0; i < static_cast<int>(m_Scene.Spheres().size()); i++)
 				if (OutlinerRow(ICON_SPHERE, Theme::Text, m_Scene.Spheres()[i].Name, isSelected(SelectionType::Sphere, i)))

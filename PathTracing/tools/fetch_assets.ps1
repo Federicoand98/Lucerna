@@ -1,6 +1,6 @@
 # Scarica gli asset grandi che non stanno nel repo (ADR 0022): l'equivalente Windows di
 # fetch_assets.sh, che elenca gli asset e le scene che li usano. Si lancia dopo il clone:
-#   tools\fetch_assets.ps1 [asset...]      (sponza helmet spheres breakfast bistro zeroday)
+#   tools\fetch_assets.ps1 [asset...]      (sponza helmet spheres breakfast bistro zeroday cloud)
 # Senza argomenti li scarica tutti; un asset gia' presente si salta. Zero-Day si converte con
 # Blender ($env:BLENDER, il PATH, Program Files o una libreria Steam) e Python con Pillow e numpy
 # ($env:PYTHON o python dal PATH). Usa curl.exe e tar.exe, che Windows 10 e 11 hanno di serie.
@@ -9,7 +9,7 @@ $ErrorActionPreference = "Stop"
 
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 $models = Join-Path $root "res\models"
-$all = @("sponza", "helmet", "spheres", "breakfast", "bistro", "zeroday")
+$all = @("sponza", "helmet", "spheres", "breakfast", "bistro", "zeroday", "cloud")
 if (-not $Assets) { $Assets = $all }
 
 function Download([string]$Url, [string]$File, [string]$Sha256) {
@@ -82,6 +82,16 @@ function Fetch-Breakfast($tmp) {
     Download "$mcguire/breakfast_room/breakfast_room.zip" "$tmp\breakfast_room.zip" "e56ff9b4c89b680cfd5c4c00390533ae28fff7a122d6fc8c92c273a9066c0ca8"
     Expand "$tmp\breakfast_room.zip" $dest
     Write-Host "Breakfast Room installed in $dest"
+}
+
+# bunny_cloud, il modello di esempio di OpenVDB: un .vdb, lo apre solo una build con OpenVDB (ADR 0028)
+function Fetch-Cloud($tmp) {
+    $dest = Join-Path $models "BunnyCloud"
+    if (Test-Path (Join-Path $dest "bunny_cloud.vdb")) { Write-Host "bunny_cloud is already in $dest"; return }
+    Write-Host "Downloading bunny_cloud (about 80 MB)..."
+    Download "https://artifacts.aswf.io/io/aswf/openvdb/models/bunny_cloud.vdb/1.0.0/bunny_cloud.vdb-1.0.0.zip" "$tmp\bunny_cloud.zip" "2db213e310c5f84b02512bd892b12053adf48895445f3bbac3922cb140d19aa3"
+    Expand "$tmp\bunny_cloud.zip" $dest
+    Write-Host "bunny_cloud installed in $dest"
 }
 
 function Fetch-Bistro($tmp) {

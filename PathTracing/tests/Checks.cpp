@@ -10,6 +10,8 @@
 #include "Editor/Document.h"
 #include "Editor/BlenderLink.h"
 #include "Editor/Keymap.h"
+#include <nanovdb/util/Primitives.h>
+#include <nanovdb/util/IO.h>
 #include "Core/Paths.h"
 #include "Core/Parallel.h"
 #include "Core/Profiler.h"
@@ -365,6 +367,32 @@ int main() {
 	CHECK(OpenFile("res/models/pawn.obj", placed, assets) && placed.Meshes().size() == 1 && assets.Meshes().size() == 1);
 	CHECK(assets.Materials().size() == 1 && placed.Meshes()[0].Material == assets.Materials()[0].Id);
 
+	// Le griglie VDB (ADR 0028): un .nvdb scritto qui si apre come un'istanza Volume, scalata a
+	// circa 2 unita', con la griglia nella libreria, i suoi limiti e il suo massimo
+	{
+		const std::string file = (std::filesystem::temp_directory_path() / "lucerna-check-torus.nvdb").string();
+		nanovdb::io::writeGrid(file, nanovdb::createFogVolumeTorus<float>(20.0f, 8.0f, nanovdb::Vec3f(5.0f, 0.0f, 0.0f), 1.0, 3.0, nanovdb::Vec3d(0.0), "density"));
+		Scene volumeScene;
+		AssetLibrary volumeAssets;
+		CHECK(OpenFile(file, volumeScene, volumeAssets) && volumeScene.Volumes().size() == 1 && volumeAssets.Grids().size() == 1);
+		const VolumeGrid& grid = volumeAssets.Grids()[0];
+		CHECK(grid.Source.Grid == "density" && !grid.Data.empty() && grid.MaxValue > 0.9f && grid.MaxValue <= 1.0f);
+		CHECK(grid.BoundsMin.x < -14.0f && grid.BoundsMax.x > 32.0f && grid.BoundsMax.y > 7.0f && grid.BoundsMax.y < 12.0f);
+		CHECK(volumeScene.Volumes()[0].Grid == volumeAssets.Grids()[0].Id && !volumeScene.Volumes()[0].Material.IsNil());
+		// la scala porta il lato maggiore a 2: il centro va nell'origine
+		const glm::vec3 c = glm::vec3(volumeScene.Volumes()[0].Transform * glm::vec4(0.5f * (grid.BoundsMin + grid.BoundsMax), 1.0f));
+		CHECK(glm::length(c) < 1e-4f);
+		// riaprire lo stesso file nella stessa libreria non la ricarica
+		ImportedScene again;
+		CHECK(FindImporter(file)->Import(file, volumeAssets, again) && volumeAssets.Grids().size() == 1);
+		// una griglia salvata in un file di scena si rilegge dalla sorgente
+		VolumeGrid empty = grid;
+		empty.Data.clear();
+		CHECK(FindImporter(file)->LoadGrids(file, { &empty }) && empty.Data == grid.Data);
+		CHECK(!FindImporter("res/models/missing.nvdb")->LoadGrids("res/models/missing.nvdb", { &empty }));
+		std::filesystem::remove(file);
+	}
+
 	// Le scorciatoie (ADR 0027): un tasto si scrive e si rilegge uguale, e due azioni dello
 	// stesso contesto non hanno mai lo stesso tasto
 	{
@@ -394,11 +422,11 @@ int main() {
 
 	// Scene integrate (issue #28): i file di res/scenes/builtin, per numero o per nome
 	const std::vector<BuiltinScene> builtin = ListBuiltinScenes("res/scenes/builtin");
-	CHECK(builtin.size() == 14 && builtin.front().Number == 0 && builtin.back().Number == 15);
+	CHECK(builtin.size() == 15 && builtin.front().Number == 0 && builtin.back().Number == 16);
 	CHECK(FindBuiltinScene(builtin, "6") != nullptr && FindBuiltinScene(builtin, "6")->Key == "setup-2");
 	CHECK(FindBuiltinScene(builtin, "sponza") != nullptr && FindBuiltinScene(builtin, "sponza")->Number == 8);
 	CHECK(FindBuiltinScene(builtin, "zero-day") != nullptr && FindBuiltinScene(builtin, "zero-day")->Number == 13);
-	CHECK(FindBuiltinScene(builtin, "many-lights") == &builtin.back());
+	CHECK(FindBuiltinScene(builtin, "volumes") == &builtin.back());
 	CHECK(FindBuiltinScene(builtin, "4") != nullptr && FindBuiltinScene(builtin, "4")->DisplayName == "Cornell Box Meshes");
 	CHECK(FindBuiltinScene(builtin, "1") == nullptr && FindBuiltinScene(builtin, "") == nullptr);  // le scene casuali non ci sono piu'
 
@@ -493,6 +521,10 @@ int main() {
 	const Material* dark = materialNamed(pbrGltfAssets, "dark");
 	CHECK(dark && dark->EmissiveTexture.IsNil() && dark->EmissiveStrenght == 0.0f);
 	CHECK(pbrGltfAssets.Textures().size() == 2); // orm e emit: niente occlusion
+	// KHR_materials_volume (ADR 0028): il colore dopo attenuationDistance diventa quello dopo una unita'
+	const Material* tinted = materialNamed(pbrGltfAssets, "tinted");
+	CHECK(tinted && tinted->RefractionProbability == 1.0f);
+	CHECK(tinted && std::abs(tinted->RefractionColor.r - 0.5f) < 1e-5f && std::abs(tinted->RefractionColor.g - std::sqrt(0.5f)) < 1e-5f && tinted->RefractionColor.b == 1.0f);
 
 	// Le mappe si salvano con la scena e si rileggono; una scena di prima della #15 le ha a nil
 	CHECK(SceneSerializer(pbrGltf, pbrGltfAssets).Serialize("build/check_pbr.json"));

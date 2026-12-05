@@ -76,6 +76,15 @@ namespace Lucerna {
 				m.RefractionRatio = glm::clamp(gm.ior.ior, 1.0f, 3.0f);
 			if (gm.has_transmission)
 				m.RefractionProbability = glm::clamp(gm.transmission.transmission_factor, 0.0f, 1.0f);
+			// KHR_materials_volume (ADR 0028): l'assorbimento dell'interno. Il glTF da' il colore che
+			// arriva dopo attenuation_distance; il nostro e' quello dopo una unita' di distanza, cioe'
+			// la sua potenza 1/distanza. Distanza infinita (il default) = nessun assorbimento.
+			if (gm.has_volume) {
+				const float distance = gm.volume.attenuation_distance;
+				const glm::vec3 color = glm::clamp(glm::make_vec3(gm.volume.attenuation_color), glm::vec3(1e-4f), glm::vec3(1.0f));
+				m.RefractionColor = std::isfinite(distance) && distance > 0.0f
+					? glm::vec4(glm::pow(color, glm::vec3(1.0f / distance)), 1.0f) : glm::vec4(1.0f);
+			}
 
 			// emissione: la magnitudine diventa la forza, la direzione il colore (come l'MTL Ke).
 			glm::vec3 emissive = glm::make_vec3(gm.emissive_factor);

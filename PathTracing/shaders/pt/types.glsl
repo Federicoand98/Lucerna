@@ -93,7 +93,13 @@ struct Material {
     float RoughnessTexture; // layer in DataTextures (canale verde), < 0 = solo il fattore
     float MetallicTexture;  // layer in DataTextures (canale blu), < 0 = solo il fattore
     float EmissiveTexture;  // layer in AlbedoTextures (sRGB), < 0 = emissione uniforme
-    // std430 arrotonda la struct a 208 byte (multiplo di 16): GpuMaterial ha il padding esplicito
+    // Il Mezzo (ADR 0028): estinzione scalare, albedo a colori, Henyey-Greenstein
+    float VolumeDensity;
+    float VolumeAnisotropy;
+    vec4 VolumeColor;
+    float VolumeOnly;       // 1 = nessuna superficie: un Confine
+    float VolumeNoise;      // 1 = il rumore del materiale moltiplica la densita'
+    // std430 arrotonda la struct a 240 byte (multiplo di 16): GpuMaterial ha il padding esplicito
 };
 
 // Emettitore per la Next Event Estimation. Deve combaciare con GPULight (Primitives.h).
@@ -107,6 +113,18 @@ struct Light {
     vec4 Normal;    // quad: normale ; sfera: inutilizzato
     ivec4 Meta;     // x = tipo (0 sfera, 1 quad, 2 Sole, 3 punto, 4 spot, 5 mesh), y = objType, z = objIndex, w = mesh: inizio della alias table
     vec4 Pick;      // ADR 0026: x = probabilita' di sceglierla, y/z = casella della alias table delle luci (Prob, Alias)
+};
+
+// Un'istanza di una griglia VDB (ADR 0028): deve combaciare con GpuVolume (GpuTypes.h)
+struct Volume {
+    mat4 InvTransform; // mondo -> spazio della griglia
+    mat4 Transform;
+    vec4 BoundsMin;    // la scatola della griglia, nel suo spazio
+    vec4 BoundsMax;
+    uint GridOffset;   // byte nel buffer delle griglie; 0xFFFFFFFF = non caricata
+    float Material;
+    float MaxValue;    // il valore piu' alto della griglia
+    float Padding;
 };
 
 // Parametri del BSDF derivati dal materiale (nessun RNG): condivisi tra il sampling (BSDF)

@@ -62,6 +62,9 @@ layout(std140, binding = 8) uniform FrameParams {
     int numMaterials;
     int countRays;        // 1 = il profiler e' aperto: le ray query si contano (issue #36)
     float sunPick;        // probabilita' con cui la NEE sceglie il Sole (ADR 0026)
+    int hasVolumes;       // 1 = qualche Mezzo diffonde o e' un Confine: ombre con la Trasmittanza (ADR 0028)
+    int numQuads;         // il BLAS procedurale conta sfere, poi quad, poi le istanze dei VDB
+    int numVolumes;
 };
 
 layout(std430, binding = 9) restrict readonly buffer SpheresBuffer {
@@ -132,3 +135,16 @@ uint EncodeObjectId(int type, int index) {
 layout(std430, binding = 22) restrict readonly buffer EmissiveSamplesBuffer {
     EmissiveSample EmissiveSamples[];
 };
+
+// Le istanze delle griglie VDB e i loro buffer NanoVDB, uno dopo l'altro (ADR 0028). PNanoVDB
+// legge da pnanovdb_buf_data, che va dichiarato prima di includerlo.
+layout(std430, binding = 23) restrict readonly buffer VolumesBuffer {
+    Volume Volumes[];
+};
+
+layout(std430, binding = 24) restrict readonly buffer GridBuffer {
+    uint pnanovdb_buf_data[];
+};
+
+#define PNANOVDB_GLSL
+#include "../vendor/PNanoVDB.h"

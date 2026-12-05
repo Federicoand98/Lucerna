@@ -56,6 +56,23 @@ namespace Lucerna {
 		std::vector<ObjectId> MaterialSlots; // i materiali che i triangoli citano per slot
 	};
 
+	// Una griglia VDB (ADR 0028): la densita' di un fumo o di una nuvola, letta da un .nvdb o da un
+	// .vdb e tenuta come buffer NanoVDB, che e' gia' il formato che legge lo shader. La griglia ha
+	// il suo spazio (quello del file); l'istanza Volume della scena lo porta nel mondo.
+	struct GridSource {
+		std::string File;
+		std::string Grid; // il nome della griglia nel file ("density")
+		bool operator==(const GridSource&) const = default;
+	};
+
+	struct VolumeGrid {
+		GridSource Source;
+		std::vector<uint32_t> Data;      // il buffer NanoVDB; non si salva, si rilegge dalla sorgente
+		glm::vec3 BoundsMin{ 0.0f };     // la scatola dei voxel attivi, nello spazio della griglia
+		glm::vec3 BoundsMax{ 0.0f };
+		float MaxValue = 1.0f;           // il valore piu' alto: il maggiorante del delta tracking
+	};
+
 	// Le tabelle per il file di scena (ADR 0010). I triangoli non si salvano: si rileggono dalla
 	// sorgente, che e' tutto cio' che serve per ritrovarli.
 	constexpr auto JsonFields(const Texture*) {
@@ -66,6 +83,14 @@ namespace Lucerna {
 
 	constexpr auto JsonFields(const MeshSource*) {
 		return std::make_tuple(Field("file", &MeshSource::File), Field("mesh", &MeshSource::Mesh), Field("primitive", &MeshSource::Primitive));
+	}
+
+	constexpr auto JsonFields(const GridSource*) {
+		return std::make_tuple(Field("file", &GridSource::File), Field("grid", &GridSource::Grid));
+	}
+
+	constexpr auto JsonFields(const VolumeGrid*) {
+		return std::make_tuple(Field("source", &VolumeGrid::Source));
 	}
 
 	constexpr auto JsonFields(const MeshAsset*) {
@@ -79,6 +104,9 @@ namespace Lucerna {
 		const ObjectList<Material>& Materials() const { return m_Materials; }
 		const ObjectList<Texture>& Textures() const { return m_Textures; }
 		const ObjectList<MeshAsset>& Meshes() const { return m_Meshes; }
+		const ObjectList<VolumeGrid>& Grids() const { return m_Grids; }
+		const SceneObject<VolumeGrid>* FindGrid(const GridSource& source) const; // gia' caricata?
+		const SceneObject<VolumeGrid>* FindGrid(const ObjectId& id) const;
 
 		const SceneObject<MeshAsset>* FindMesh(const MeshSource& source) const; // gia' caricato?
 		const SceneObject<MeshAsset>* FindMesh(const ObjectId& id) const;
@@ -94,6 +122,8 @@ namespace Lucerna {
 		ObjectId AddMesh(const MeshAsset& mesh, const std::string& name);
 		// Gli asset di geometria ancora senza triangoli (letti da un file di scena), da riempire
 		std::vector<MeshAsset*> MeshesWithoutGeometry();
+		ObjectId AddGrid(const VolumeGrid& grid, const std::string& name);
+		std::vector<VolumeGrid*> GridsWithoutData(); // come MeshesWithoutGeometry, per le griglie
 		bool Rename(const ObjectId& id, const std::string& name); // false = non e' un asset
 
 		void Clear();
@@ -112,6 +142,7 @@ namespace Lucerna {
 		ObjectList<Material> m_Materials{ "Material" };
 		ObjectList<Texture> m_Textures{ "Texture" };
 		ObjectList<MeshAsset> m_Meshes{ "Mesh" };
+		ObjectList<VolumeGrid> m_Grids{ "Grid" };
 		void Touch(uint32_t changes) { m_Changes |= changes; m_Revision++; }
 
 		uint64_t m_Revision = 0;
