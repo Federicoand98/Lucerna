@@ -16,6 +16,10 @@ namespace Lucerna {
 	// le chiavi nel file di scena
 	inline constexpr const char* ToneMapperKeys[] = { "none", "aces", "acesFitted", "agx", "neutral", "reinhard", "hable" };
 
+	// The denoiser applied to the view (ADR 0001, ADR 0029). The order matches DenoiserKeys.
+	enum class DenoiserType : int { Off, ATrous, Svgf };
+	inline constexpr const char* DenoiserKeys[] = { "off", "atrous", "svgf" };
+
 	// Come si calcola l'immagine (ADR 0010): stessa scena, qualita' diversa. Si salva con la
 	// scena, cosi' una scena preparata per il render finale si riapre con la sua qualita'.
 	// I default sono il preset Preview.
@@ -37,16 +41,21 @@ namespace Lucerna {
 		int HistoryCap = 32;
 		float RenderScale = 1.0f;    // 1 = piena risoluzione; < 1 = ridotta mentre ci si muove
 
-		// ---- denoiser à-trous (ADR 0001): filtro di sola vista, agisce sulla vista Beauty
-		bool Denoise = false;
-		float DenoiseStrength = 1.0f; // [0,1] peso del blend col beauty grezzo (1 = tutto denoised)
-		// Auto-attenuazione: scala lo strength ~1/sqrt(N) col numero di campioni. A immagine
-		// convergente il denoiser si spegne; resta forte solo sui frame rumorosi.
+		// ---- denoiser: a view-only filter, on the Beauty view (ADR 0001, ADR 0029)
+		DenoiserType Denoiser = DenoiserType::Off;
+		float DenoiseStrength = 1.0f; // [0,1] weight of the blend with the raw beauty (1 = all denoised), for both
+		// À-trous. Auto fade: scales the strength by ~1/sqrt(N) with the sample count. On a
+		// converged image the denoiser turns itself off; it stays strong only on noisy frames.
 		bool DenoiseAutoFade = true;
 		float DenoiseCPhi = 1.0f;    // sigma luminanza (grande = piu' sfoca ombre/rumore)
-		float DenoiseNPhi = 64.0f;   // esponente normale (grande = spigoli piu' netti)
-		float DenoisePPhi = 1.0f;    // sigma profondita' in unita' mondo (separa le silhouette)
+		float DenoiseNPhi = 64.0f;   // normal exponent (grande = spigoli piu' netti)
+		float DenoisePPhi = 1.0f;    // depth sigma in world units (separa le silhouette)
 		float DenoiseAPhi = 0.2f;    // sigma albedo (piccolo = blocca i bordi di materiale/tinta)
+		// SVGF: no fade, it turns itself off with the variance of the mean (var/N)
+		float SvgfCPhi = 4.0f;       // scale of the luminance edge-stop, in standard deviations
+		float SvgfNPhi = 128.0f;     // normal exponent
+		float SvgfPPhi = 1.0f;       // depth sigma in world units
+		float SvgfAlpha = 0.2f;      // minimum weight of the new frame in the SVGF History, while moving
 
 		// ---- film
 		ToneMapper ToneMap = ToneMapper::ACES; // None = valori lineari clampati
@@ -61,7 +70,7 @@ namespace Lucerna {
 			RenderSettings s;
 			s.RayDepth = 3;
 			s.RenderScale = 0.5f;
-			s.Denoise = true;
+			s.Denoiser = DenoiserType::Svgf;
 			return s;
 		}
 		static RenderSettings Preview() { return {}; }
@@ -79,9 +88,21 @@ namespace Lucerna {
 			Field("samplesPerPixel", &S::SamplesPerPixel), Field("rayDepth", &S::RayDepth),
 			Field("nee", &S::NEE), Field("fireflyClamp", &S::FireflyClamp),
 			Field("reproject", &S::Reproject), Field("historyCap", &S::HistoryCap), Field("renderScale", &S::RenderScale),
-			Field("denoise", &S::Denoise), Field("denoiseStrength", &S::DenoiseStrength), Field("denoiseAutoFade", &S::DenoiseAutoFade),
+			// "denoise" is the old bool (à-trous or nothing): read first, then "denoiser" replaces it.
+			// Still written, so an older build opens the scene with the à-trous filter.
+			Custom<S>("denoise", [](const S& s) { return s.Denoiser != DenoiserType::Off; },
+				[](S& s, bool on) { s.Denoiser = on ? DenoiserType::ATrous : DenoiserType::Off; }),
+			Custom<S>("denoiser", [](const S& s) { return std::string(DenoiserKeys[static_cast<int>(s.Denoiser)]); },
+				[](S& s, const std::string& key) {
+					for (int i = 0; i < static_cast<int>(std::size(DenoiserKeys)); i++)
+						if (key == DenoiserKeys[i])
+							s.Denoiser = static_cast<DenoiserType>(i);
+				}),
+			Field("denoiseStrength", &S::DenoiseStrength), Field("denoiseAutoFade", &S::DenoiseAutoFade),
 			Field("denoiseCPhi", &S::DenoiseCPhi), Field("denoiseNPhi", &S::DenoiseNPhi),
 			Field("denoisePPhi", &S::DenoisePPhi), Field("denoiseAPhi", &S::DenoiseAPhi),
+			Field("svgfCPhi", &S::SvgfCPhi), Field("svgfNPhi", &S::SvgfNPhi),
+			Field("svgfPPhi", &S::SvgfPPhi), Field("svgfAlpha", &S::SvgfAlpha),
 			// "tonemap" e' il vecchio bool (ACES o niente): si legge prima, poi "toneMapper" lo sostituisce
 			Custom<S>("tonemap", [](const S& s) { return s.ToneMap != ToneMapper::None; },
 				[](S& s, bool on) { if (!on) s.ToneMap = ToneMapper::None; }),
@@ -96,7 +117,8 @@ namespace Lucerna {
 
 	// Cosa si sta guardando: non cambia mai l'immagine calcolata e non si salva.
 	struct ViewSettings {
-		int AOVView = 0;             // 0 = beauty, 1 = albedo, 2 = normal, 3 = depth, 4 = storia
+		// 0 = beauty, 1 = albedo, 2 = normal, 3 = depth, 4 = history, 5 = SVGF variance, 6 = SVGF History
+		int AOVView = 0;
 		bool PathTracing = true;     // false = in pausa: l'accumulo resta com'e', riprende da li'
 		// true = la vista guarda attraverso la camera della scena e navigando la sposta;
 		// false = vista libera, l'inquadratura resta dov'e' (ADR 0011)

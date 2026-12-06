@@ -60,27 +60,11 @@ void UpdateAOVs(ivec2 texelCoord, ivec2 imageResultSize) {
 bool ValidateHistoryTap(ivec2 pc, ivec2 size, bool isBg, vec3 worldPos, vec3 aovNormal, out vec3 irr, out float n) {
     irr = vec3(0.0);
     n = 0.0;
-    if(any(lessThan(pc, ivec2(0))) || any(greaterThanEqual(pc, size)))
-        return false;
-
-    vec4 ndPrev = imageLoad(imgNormalDepthPrev, pc);
-
-    bool ok;
-    if(isBg) {
-        ok = dot(ndPrev.rgb, ndPrev.rgb) < 1e-6; // era sfondo anche prima
-    } else {
-        // Il depth in storia e' misurato dalla camera di allora: si confronta con la distanza
-        // attesa da quella posizione, non col depth corrente. Tolleranza relativa.
-        float expectedPrev = length(worldPos - prevCameraPosition);
-        bool depthOk = abs(ndPrev.a - expectedPrev) < 0.05 * max(expectedPrev, 1.0);
-        bool normalOk = dot(normalize(ndPrev.rgb), normalize(aovNormal)) > 0.9;
-        ok = depthOk && normalOk;
-    }
-    if(!ok)
+    if(!OnScreen(pc, size) || !SameSurface(imageLoad(imgNormalDepthPrev, pc), isBg, worldPos, aovNormal, prevCameraPosition))
         return false;
 
     vec4 h = imageLoad(imgIrradiancePrev, pc);
-    if(any(isnan(h.rgb)) || any(isinf(h.rgb))) // storia non finita: va scartata o si propaga
+    if(!IsFinite(h.rgb)) // storia non finita: va scartata o si propaga
         return false;
 
     irr = h.rgb;
@@ -116,26 +100,17 @@ bool ReprojectHistory(ivec2 texelCoord, ivec2 imageResultSize, vec3 aovNormal, f
         // BILINEARE (2x2). Il nearest-neighbor qui creava una griglia che shimmerava (i pattern
         // di proiezione): l'arrotondamento intero di uvPrev salta di pixel a ogni frame.
         vec2 ndcCenter = (vec2(texelCoord) + 0.5) / vec2(imageResultSize) * 2.0 - 1.0;
-        Ray centerRay = CalculateRayFromCamera(inverseProjection, inverseView, cameraPosition, ndcCenter);
-        vec3 worldPos = centerRay.Origin + centerRay.Direction * aovDepth;
+        vec3 worldPos = cameraPosition + CameraRayDirection(inverseProjection, inverseView, ndcCenter) * aovDepth;
 
-        vec4 clipPrev = prevViewProjection * vec4(worldPos, 1.0);
-        if(clipPrev.w > 0.0) {  // w <= 0 = dietro la camera precedente
-            vec2 uvPrev = (clipPrev.xy / clipPrev.w) * 0.5 + 0.5;
-            // in spazio pixel-centro: il tap intero e' floor, i pesi vengono dalla frazione
-            vec2 uvPix = uvPrev * vec2(imageResultSize) - 0.5;
-            ivec2 base = ivec2(floor(uvPix));
-            vec2 f = uvPix - vec2(base);
-            float w[4] = float[4]((1.0-f.x)*(1.0-f.y), f.x*(1.0-f.y), (1.0-f.x)*f.y, f.x*f.y);
-            ivec2 off[4] = ivec2[4](ivec2(0,0), ivec2(1,0), ivec2(0,1), ivec2(1,1));
-
+        ivec2 base; vec4 w;
+        if(HistoryFootprint(worldPos, prevViewProjection, imageResultSize, base, w)) {
             vec3 irrSum = vec3(0.0);
             float nSum = 0.0, wSum = 0.0;
             for(int k = 0; k < 4; k++) {
                 vec3 ti; float tn;
                 // ogni tap va validato per conto suo: sui bordi geometrici alcuni cadono su
                 // un'altra superficie e vanno pesati a zero, o il bilineare sborda oltre la silhouette.
-                if(ValidateHistoryTap(base + off[k], imageResultSize, isBackground, worldPos, aovNormal, ti, tn)) {
+                if(ValidateHistoryTap(base + HISTORY_TAPS[k], imageResultSize, isBackground, worldPos, aovNormal, ti, tn)) {
                     irrSum += w[k] * ti;
                     nSum   += w[k] * tn;
                     wSum   += w[k];

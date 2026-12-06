@@ -65,6 +65,7 @@ layout(std140, binding = 8) uniform FrameParams {
     int hasVolumes;       // 1 = qualche Mezzo diffonde o e' un Confine: ombre con la Trasmittanza (ADR 0028)
     int numQuads;         // il BLAS procedurale conta sfere, poi quad, poi le istanze dei VDB
     int numVolumes;
+    int writeFrameSample; // 1 = SVGF is on: write the Frame sample into imgFrameSample (ADR 0029)
 };
 
 layout(std430, binding = 9) restrict readonly buffer SpheresBuffer {
@@ -135,6 +136,11 @@ uint EncodeObjectId(int type, int index) {
 layout(std430, binding = 22) restrict readonly buffer EmissiveSamplesBuffer {
     EmissiveSample EmissiveSamples[];
 };
+
+// The Frame sample for SVGF (ADR 0029): the demodulated irradiance of this frame alone, rgb, and its
+// luminance squared in alpha (the second moment). Written only with writeFrameSample: without SVGF
+// another image is bound here as a placeholder, never written.
+layout(rgba32f, binding = 25) uniform restrict writeonly image2D imgFrameSample;
 
 // Le istanze delle griglie VDB e i loro buffer NanoVDB, uno dopo l'altro (ADR 0028). PNanoVDB
 // legge da pnanovdb_buf_data, che va dichiarato prima di includerlo.

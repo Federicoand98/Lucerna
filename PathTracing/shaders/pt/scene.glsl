@@ -1,8 +1,5 @@
 Ray CalculateRayFromCamera(mat4 inverseProj, mat4 inverseView, vec3 cameraPos, vec2 ndc) {
-    vec4 target = inverseProj * vec4(ndc, 1.0, 1.0);
-    vec3 rayDirection = vec3(inverseView * vec4(normalize(vec3(target) / target.w), 0.0));
-
-    return Ray(cameraPos, rayDirection, 0);
+    return Ray(cameraPos, CameraRayDirection(inverseProj, inverseView, ndc), 0);
 }
 
 // Il tipo di oggetto di un'istanza VDB: dopo sfere (0), quad (1), mesh (2), box e luci, che sono

@@ -118,9 +118,21 @@ namespace Lucerna {
 		// Test/CI headless: PT_REPROJ=0 spegne la riproiezione temporale (misura del suo costo).
 		if (const char* r = getenv("PT_REPROJ"))
 			m_Renderer.Settings.Reproject = (atoi(r) != 0);
-		// Test/CI headless: PT_DENOISE=1 accende il denoiser (misura del suo costo).
-		if (const char* dn = getenv("PT_DENOISE"))
-			m_Renderer.Settings.Denoise = (atoi(dn) != 0);
+		// Test/CI headless: PT_DENOISE picks the denoiser: 0/1 (1 = à-trous, as before) or a key of
+		// DenoiserKeys (atrous, svgf).
+		if (const char* dn = getenv("PT_DENOISE")) {
+			const std::string key = dn;
+			m_Renderer.Settings.Denoiser = atoi(dn) != 0 ? DenoiserType::ATrous : DenoiserType::Off;
+			for (int i = 0; i < static_cast<int>(std::size(DenoiserKeys)); i++)
+				if (key == DenoiserKeys[i])
+					m_Renderer.Settings.Denoiser = static_cast<DenoiserType>(i);
+		}
+
+		// PT_ORBIT=<degrees_per_frame>,<frames>: the camera orbits the center of the scene's AABB for the
+		// first frames, as an interaction, then stops. It advances per frame, not per second: deterministic.
+		if (const char* orbit = getenv("PT_ORBIT"))
+			if (sscanf(orbit, "%f,%d", &m_OrbitDegrees, &m_OrbitFrames) != 2)
+				m_OrbitFrames = 0;
 
 		// PT_SAVE_SCENE=<file.json>: salva come file di scena quello che le variabili sopra hanno
 		// aperto e impostato. Cosi' si genera una scena integrata da un modello importato, da script.
@@ -268,8 +280,15 @@ namespace Lucerna {
 			{
 				PROFILE_SCOPE("Camera and live link");
 				bool cameraMoved = m_Camera.OnUpdate(m_DeltaTime, NavigationKeys());
+				if (m_OrbitFrames > 0) {
+					OrbitStep();
+					cameraMoved = true;
+				}
 				SyncCameras(cameraMoved);
 				m_Renderer.SetInteracting(cameraMoved);
+				// Alt+D goes back to the last non-Off denoiser, whoever set it (combo, preset, scene)
+				if (m_Renderer.Settings.Denoiser != DenoiserType::Off)
+					m_LastDenoiser = m_Renderer.Settings.Denoiser;
 
 				// Live-link: un file importato cambiato sul disco, o un export nuovo di Blender
 				PollLiveLink();
@@ -403,8 +422,11 @@ namespace Lucerna {
 				m_Renderer.SaveScreenshot(FromLaunchDirectory(shot, false));
 				// PT_HDR=<file>: dump della beauty LINEARE (rgba32f, pre-tonemap) come raw
 				// float32. Serve a confronti non falsati da tonemap/clipping a 8 bit.
-				if (const char* hdr = getenv("PT_HDR"))
-					m_Renderer.SaveHdr(FromLaunchDirectory(hdr, false));
+				// PT_HDR_SOURCE=display: the image the tonemap reads (after the denoiser) instead
+				if (const char* hdr = getenv("PT_HDR")) {
+					const char* source = getenv("PT_HDR_SOURCE");
+					m_Renderer.SaveHdr(FromLaunchDirectory(hdr, false), source && std::string(source) == "display");
+				}
 				m_IsRunning = false;
 			}
 		}
@@ -1389,6 +1411,30 @@ namespace Lucerna {
 	// Le due camere (ADR 0011). La vista agganciata scrive nell'inquadratura quando si naviga;
 	// in entrambe le modalita', se l'inquadratura cambia da fuori (un load, "Align", PT_CAM) la
 	// vista la raggiunge. L'obiettivo e' sempre quello dell'inquadratura.
+	// One frame of PT_ORBIT: the view turns around the vertical axis through the center of the scene
+	void Application::OrbitStep() {
+		if (!m_OrbitCenter) {
+			AABB box;
+			for (const AABB& b : PrimitiveBounds(m_Scene, m_Assets))
+				if (glm::any(glm::lessThan(b.min, b.max))) {
+					box.expand(b.min);
+					box.expand(b.max);
+				}
+			for (const Mesh& mesh : m_Scene.Meshes()) {
+				const AABB b = WorldBounds(mesh, m_Assets);
+				if (b.min.x <= b.max.x) {
+					box.expand(b.min);
+					box.expand(b.max);
+				}
+			}
+			m_OrbitCenter = box.min.x <= box.max.x ? 0.5f * (box.min + box.max) : m_Camera.GetPosition() + m_Camera.GetDirection();
+		}
+		const float c = std::cos(glm::radians(m_OrbitDegrees)), s = std::sin(glm::radians(m_OrbitDegrees));
+		auto rotate = [&](const glm::vec3& v) { return glm::vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z); };
+		m_Camera.SetView(*m_OrbitCenter + rotate(m_Camera.GetPosition() - *m_OrbitCenter), rotate(m_Camera.GetDirection()));
+		m_OrbitFrames--;
+	}
+
 	void Application::SyncCameras(bool viewMoved) {
 		if (m_Renderer.View.LockViewToCamera && viewMoved)
 			m_Scene.MoveCamera(m_Camera.GetPosition(), m_Camera.GetDirection());

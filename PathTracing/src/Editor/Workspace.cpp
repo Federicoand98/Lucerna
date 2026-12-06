@@ -478,16 +478,16 @@ namespace Lucerna {
 		ActionTooltip("view.scale");
 
 		ImGui::SameLine(0.0f, 14.0f * s);
-		const std::string view = std::string(ICON_VIEW " View: ") + AOV_NAMES[std::clamp(m_Renderer.View.AOVView, 0, 4)];
+		const std::string view = std::string(ICON_VIEW " View: ") + AOV_NAMES[std::clamp(m_Renderer.View.AOVView, 0, static_cast<int>(std::size(AOV_NAMES)) - 1)];
 		ImGui::SetNextItemWidth(ImGui::CalcTextSize(view.c_str()).x + ImGui::GetFrameHeight() + 16.0f * s);
 		if (ImGui::BeginCombo("##aov", view.c_str())) {
 			for (int i = 0; i < static_cast<int>(std::size(AOV_NAMES)); i++)
-				if (ImGui::Selectable(AOV_NAMES[i], m_Renderer.View.AOVView == i))
+				if (ImGui::Selectable(AOV_NAMES[i], m_Renderer.View.AOVView == i, AovViewAvailable(i) ? 0 : ImGuiSelectableFlags_Disabled))
 					m_Renderer.View.AOVView = i;
 			ImGui::EndCombo();
 		}
 		ImGui::SameLine();
-		if (UI::Pill(ICON_DENOISE " Denoised", m_Renderer.Settings.Denoise))
+		if (UI::Pill(ICON_DENOISE " Denoised", m_Renderer.Settings.Denoiser != DenoiserType::Off))
 			m_Keymap.Run("viewport.denoise");
 		ActionTooltip("viewport.denoise");
 		ImGui::SameLine();
@@ -830,23 +830,33 @@ namespace Lucerna {
 
 		// Il denoiser filtra la vista, non tocca l'accumulo (ADR 0001)
 		if (UI::Section("Denoiser")) {
-			UI::Checkbox("A-trous filter", &settings.Denoise);
-			ImGui::BeginDisabled(!settings.Denoise);
-			UI::Checkbox("Fade", &settings.DenoiseAutoFade);
-			ImGui::SameLine();
-			ImGui::TextDisabled("as the image converges");
+			static constexpr const char* labels[] = { "Off", "A-trous", "SVGF" };
+			static_assert(std::size(labels) == std::size(DenoiserKeys));
+			int denoiser = static_cast<int>(settings.Denoiser);
+			if (UI::Combo("Denoiser", &denoiser, labels, static_cast<int>(std::size(labels))))
+				settings.Denoiser = static_cast<DenoiserType>(denoiser);
+			ImGui::BeginDisabled(settings.Denoiser == DenoiserType::Off);
 			UI::SliderFloat("Strength", &settings.DenoiseStrength, 0.0f, 1.0f, "%.2f");
 			ImGui::EndDisabled();
-			if (settings.Denoise && m_Renderer.View.AOVView != 0)
+			if (settings.Denoiser == DenoiserType::ATrous) {
+				UI::Checkbox("Fade", &settings.DenoiseAutoFade);
+				ImGui::SameLine();
+				ImGui::TextDisabled("as the image converges");
+			}
+			if (settings.Denoiser != DenoiserType::Off && m_Renderer.View.AOVView != 0)
 				ImGui::TextDisabled("active in the Beauty view only");
 		}
-		if (UI::Section("Edge stopping", false)) {
-			ImGui::BeginDisabled(!settings.Denoise);
+		if (settings.Denoiser == DenoiserType::ATrous && UI::Section("Edge stopping", false)) {
 			UI::SliderFloat("Luminance", &settings.DenoiseCPhi, 0.05f, 10.0f, "%.2f");
 			UI::SliderFloat("Normal", &settings.DenoiseNPhi, 1.0f, 128.0f, "%.0f");
 			UI::SliderFloat("Depth", &settings.DenoisePPhi, 0.05f, 10.0f, "%.2f");
 			UI::SliderFloat("Albedo", &settings.DenoiseAPhi, 0.02f, 1.0f, "%.2f");
-			ImGui::EndDisabled();
+		}
+		if (settings.Denoiser == DenoiserType::Svgf && UI::Section("Edge stopping", false)) {
+			UI::SliderFloat("Variance", &settings.SvgfCPhi, 0.5f, 16.0f, "%.2f");
+			UI::SliderFloat("Normal", &settings.SvgfNPhi, 1.0f, 256.0f, "%.0f");
+			UI::SliderFloat("Depth", &settings.SvgfPPhi, 0.05f, 10.0f, "%.2f");
+			UI::SliderFloat("Temporal alpha", &settings.SvgfAlpha, 0.05f, 1.0f, "%.2f");
 		}
 	}
 

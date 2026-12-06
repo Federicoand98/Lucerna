@@ -561,6 +561,33 @@ int main() {
 		CHECK(j.get<RenderSettings>().ToneMap == saved.ToneMap);
 	}
 
+	// Denoiser (ADR 0029): the old bool "denoise" is still read (true = à-trous), "denoiser"
+	// replaces it, an unknown key leaves the value as it is
+	CHECK(readSettings(R"({"denoise": true})").Denoiser == DenoiserType::ATrous);
+	{
+		RenderSettings svgf; // false must also turn off a denoiser that was on, not only leave the default
+		svgf.Denoiser = DenoiserType::Svgf;
+		nlohmann::json::parse(R"({"denoise": false})").get_to(svgf);
+		CHECK(svgf.Denoiser == DenoiserType::Off);
+	}
+	CHECK(readSettings(R"({"denoise": true, "denoiser": "svgf"})").Denoiser == DenoiserType::Svgf);
+	CHECK(readSettings(R"({"denoise": true, "denoiser": "boh"})").Denoiser == DenoiserType::ATrous);
+	{
+		RenderSettings saved;
+		saved.Denoiser = DenoiserType::Svgf;
+		saved.SvgfCPhi = 7.5f;
+		saved.SvgfNPhi = 33.0f;
+		saved.SvgfPPhi = 0.25f;
+		saved.SvgfAlpha = 0.5f;
+		const nlohmann::json j = saved;
+		CHECK(j.at("denoise") == true && j.at("denoiser") == "svgf"); // an older build opens it with the à-trous filter
+		CHECK(j.get<RenderSettings>() == saved);
+		// a scene without the render block leaves the settings alone (ADR 0010)
+		RenderSettings untouched = saved;
+		nlohmann::json().get_to(untouched);
+		CHECK(untouched == saved);
+	}
+
 	std::printf(failures ? "%d checks failed\n" : "all checks passed\n", failures);
 	return failures ? 1 : 0;
 }

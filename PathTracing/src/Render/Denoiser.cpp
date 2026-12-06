@@ -36,7 +36,8 @@ namespace Lucerna {
 			VulkanContext::Get().DestroyImage(oldB);
 		});
 
-		const VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+		// transfer: PT_HDR_SOURCE=display reads the output back
+		const VkImageUsageFlags usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 		m_PingA = vk.CreateImage(VK_FORMAT_R32G32B32A32_SFLOAT, width, height, usage, MemoryCategory::RenderTargets);
 		m_PingB = vk.CreateImage(VK_FORMAT_R32G32B32A32_SFLOAT, width, height, usage, MemoryCategory::RenderTargets);
 		vk.TransitionToGeneral(m_PingA);

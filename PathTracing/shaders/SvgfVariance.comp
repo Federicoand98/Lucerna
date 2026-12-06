@@ -1,0 +1,58 @@
+#version 460 core
+
+// SVGF, variance pass (ADR 0029): var = mu2 - mu1² from the SVGF History. With fewer than 4 frames
+// of History the temporal moments mean little, so they are estimated spatially (7x7, weighted by
+// normal and depth) as in the paper. The color stays the temporal one: averaging it too would blur
+// view-dependent surfaces through the whole movement, where their cap keeps N below 4. Out: color rgb and
+// the variance of the mean, var / N, which is what the edge-stop needs: it goes to zero as the
+// History grows, so a converged pixel is not blurred.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "common/constants.glsl"
+
+layout(rgba32f, binding = 0) uniform restrict readonly image2D imgIntegrated;
+layout(rgba32f, binding = 1) uniform restrict readonly image2D imgMoments;     // mu1, mu2, N
+layout(rgba32f, binding = 2) uniform restrict readonly image2D imgNormalDepth;
+layout(rgba32f, binding = 3) uniform restrict writeonly image2D imgOut;        // rgb, a = var / N
+
+layout(push_constant) uniform Params {
+    float nPhi;
+    float pPhi;
+};
+
+void main() {
+    ivec2 size = imageSize(imgIntegrated);
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if(any(greaterThanEqual(p, size)))
+        return;
+
+    vec3 color = imageLoad(imgIntegrated, p).rgb;
+    vec3 m = imageLoad(imgMoments, p).rgb;
+    float N = max(m.z, 1.0);
+    vec4 nd = imageLoad(imgNormalDepth, p);
+    bool isBackground = dot(nd.rgb, nd.rgb) < 1e-6;
+
+    float variance = max(0.0, m.y - m.x * m.x);
+    if(N < 4.0 && !isBackground) {
+        vec2 mSum = vec2(0.0);
+        float wSum = 0.0;
+        for(int dy = -3; dy <= 3; dy++) {
+            for(int dx = -3; dx <= 3; dx++) {
+                ivec2 q = p + ivec2(dx, dy);
+                if(any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size)))
+                    continue;
+                vec4 ndq = imageLoad(imgNormalDepth, q);
+                float w = pow(max(dot(nd.rgb, ndq.rgb), 0.0), nPhi) * exp(-abs(ndq.a - nd.a) / (pPhi + 1e-3));
+                mSum += w * imageLoad(imgMoments, q).xy;
+                wSum += w;
+            }
+        }
+        // the center has weight 1, so wSum > 0
+        mSum /= wSum;
+        // the spatial estimate is short of samples: boost it in the first frames, as the paper's code
+        variance = max(0.0, mSum.y - mSum.x * mSum.x) * (4.0 / N);
+    }
+
+    imageStore(imgOut, p, vec4(color, variance / N));
+}

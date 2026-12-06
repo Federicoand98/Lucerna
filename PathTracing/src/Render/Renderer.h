@@ -11,6 +11,7 @@
 #include "Vulkan/ComputePipeline.h"
 #include "Render/PathTracer.h"
 #include "Render/Denoiser.h"
+#include "Render/Svgf.h"
 
 namespace Lucerna {
 
@@ -58,7 +59,8 @@ namespace Lucerna {
 		VkSampler GetDisplaySampler() const { return m_DisplaySampler; }
 		uint32_t GetDisplayVersion() const { return m_DisplayVersion; }
 		std::string SaveScreenshot(const std::string& path = "");
-		void SaveHdr(const std::string& path);
+		// display = false: the beauty of the Accumulation; true: the image the tonemap read (after the denoiser)
+		void SaveHdr(const std::string& path, bool display = false);
 		void Release();
 		const RenderScene& GpuScene() const { return *m_Scene; } // per il profiler
 	public:
@@ -73,6 +75,8 @@ namespace Lucerna {
 		std::unique_ptr<RenderScene> m_Scene;  // la scena per la GPU, aggiornata da scena e asset a ogni frame
 		std::unique_ptr<PathTracer> m_PathTracer;
 		std::unique_ptr<Denoiser> m_Denoiser;
+		std::unique_ptr<Svgf> m_Svgf; // only while SVGF is the chosen denoiser (ADR 0029)
+		const GpuImage* m_HdrSource = nullptr; // what the tonemap read in the last frame
 		std::unique_ptr<ComputePipeline> m_Tonemap;
 
 		GpuImage m_RenderedImage;

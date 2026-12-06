@@ -310,4 +310,68 @@ namespace Lucerna {
 				(corner & 4) ? asset->LocalMax.z : asset->LocalMin.z, 1.0f)));
 		return box;
 	}
+
+	// AABB world di tutte le primitive analitiche: prima le sfere, poi i quad.
+	std::vector<AABB> PrimitiveBounds(const Scene& scene, const AssetLibrary& assets) {
+		const int nSpheres = static_cast<int>(scene.Spheres().size());
+		const int nQuads = static_cast<int>(scene.Quads().size());
+
+		std::vector<AABB> boxes;
+		boxes.reserve(nSpheres + nQuads);
+
+		for (int i = 0; i < nSpheres; i++) {
+			const glm::vec3 c = glm::vec3(scene.Spheres()[i].Position);
+			const float r = scene.Spheres()[i].Position.w;
+			AABB b;
+			b.expand(c - glm::vec3(r));
+			b.expand(c + glm::vec3(r));
+			boxes.push_back(b);
+		}
+
+		for (int i = 0; i < nQuads; i++) {
+			// Il quad si estende per Width/|UxV| lungo U e Height/|UxV| lungo V (vedi la
+			// parametrizzazione in HitQuad): gli spigoli fisici sono quelli, non U*Width.
+			const glm::vec3 u = glm::vec3(scene.Quads()[i].U);
+			const glm::vec3 v = glm::vec3(scene.Quads()[i].V);
+			const glm::vec3 llc = glm::vec3(scene.Quads()[i].PositionLLC);
+			const float k = glm::length(glm::cross(u, v));
+			AABB b;
+			if (k < 1e-8f) {
+				b.expand(llc); // quad degenere: AABB puntiforme, verra' comunque gonfiata sotto
+			} else {
+				const glm::vec3 e1 = u * (scene.Quads()[i].Width / k);
+				const glm::vec3 e2 = v * (scene.Quads()[i].Height / k);
+				b.expand(llc);
+				b.expand(llc + e1);
+				b.expand(llc + e2);
+				b.expand(llc + e1 + e2);
+			}
+			// Un quad e' PIATTO: su un asse la AABB ha spessore zero. Un gonfiaggio minimo evita
+			// i casi degeneri dello slab test con raggi paralleli a quell'asse.
+			const glm::vec3 pad(1e-4f);
+			b.min -= pad;
+			b.max += pad;
+			boxes.push_back(b);
+		}
+
+		// le istanze dei VDB (ADR 0028): la scatola della griglia portata nel mondo. Una griglia
+		// che manca ha una scatola vuota, ma il suo posto: l'indice e' quello del GpuVolume.
+		for (const VolumeInstance& volume : scene.Volumes()) {
+			AABB b;
+			const auto* grid = assets.FindGrid(volume.Grid);
+			if (grid != nullptr && !grid->Data.empty()) {
+				for (int corner = 0; corner < 8; corner++) {
+					const glm::vec3 local((corner & 1) ? grid->BoundsMax.x : grid->BoundsMin.x,
+					                      (corner & 2) ? grid->BoundsMax.y : grid->BoundsMin.y,
+					                      (corner & 4) ? grid->BoundsMax.z : grid->BoundsMin.z);
+					b.expand(glm::vec3(volume.Transform * glm::vec4(local, 1.0f)));
+				}
+			}
+			else
+				b = { glm::vec3(0.0f), glm::vec3(0.0f) };
+			boxes.push_back(b);
+		}
+
+		return boxes;
+	}
 }
